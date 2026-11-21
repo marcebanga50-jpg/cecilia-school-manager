@@ -2,668 +2,298 @@
 BEGIN;
 
 -- =========================================================
--- 009_SECURITY_POLICIES
--- Sécurité multi-écoles et permissions par rôle
+-- 010_INDEXES_CONSTRAINTS
+-- Index de performance et contraintes finales
+-- Cecilia School Manager
 -- =========================================================
 
 -- ---------------------------------------------------------
--- 1. PERMISSIONS COMPLEMENTAIRES
+-- 1. SECURISATION DE LA RELATION APPAREIL / AUDIT
 -- ---------------------------------------------------------
 
-INSERT INTO public.permissions (code, name, description)
-VALUES
-    ('finance.manage', 'Gestion financière avancée',
-     'Gestion des paramètres et opérations financières'),
-    ('sync.use', 'Synchronisation',
-     'Utilisation de la synchronisation des appareils'),
-    ('sync.manage', 'Administration synchronisation',
-     'Administration des appareils et conflits'),
-    ('licenses.view', 'Consultation des licences',
-     'Consultation des informations de licence')
-ON CONFLICT (code) DO NOTHING;
-
--- ---------------------------------------------------------
--- 2. FONCTION DE VERIFICATION D'APPARTENANCE
--- SECURITY DEFINER évite les récursions RLS.
--- ---------------------------------------------------------
-
-CREATE OR REPLACE FUNCTION public.is_active_school_member(
-    p_school_id UUID
-)
-RETURNS BOOLEAN
-LANGUAGE SQL
-STABLE
-SECURITY DEFINER
-SET search_path = ''
-AS $$
-    SELECT EXISTS (
-        SELECT 1
-        FROM public.school_memberships sm
-        WHERE sm.school_id = p_school_id
-          AND sm.user_id = auth.uid()
-          AND sm.membership_status = 'active'
-    );
-$$;
-
--- ---------------------------------------------------------
--- 3. FONCTION DE VERIFICATION DES PERMISSIONS
--- ---------------------------------------------------------
-
-CREATE OR REPLACE FUNCTION public.has_school_permission(
-    p_school_id UUID,
-    p_permission_code TEXT
-)
-RETURNS BOOLEAN
-LANGUAGE SQL
-STABLE
-SECURITY DEFINER
-SET search_path = ''
-AS $$
-    SELECT
-        public.is_active_school_member(p_school_id)
-        AND EXISTS (
-            SELECT 1
-            FROM public.user_roles ur
-            JOIN public.school_memberships sm
-              ON sm.id = ur.membership_id
-             AND sm.school_id = ur.school_id
-            JOIN public.roles r
-              ON r.id = ur.role_id
-             AND r.school_id = ur.school_id
-            JOIN public.role_permissions rp
-              ON rp.role_id = r.id
-             AND rp.school_id = r.school_id
-            JOIN public.permissions p
-              ON p.id = rp.permission_id
-            WHERE sm.school_id = p_school_id
-              AND sm.user_id = auth.uid()
-              AND sm.membership_status = 'active'
-              AND r.is_active = TRUE
-              AND p.code = p_permission_code
-              AND (
-                  ur.expires_at IS NULL
-                  OR ur.expires_at > now()
-              )
-              AND NOT EXISTS (
-                  SELECT 1
-                  FROM public.user_permission_overrides uo
-                  WHERE uo.membership_id = sm.id
-                    AND uo.permission_id = p.id
-                    AND uo.effect = 'deny'
-                    AND (
-                        uo.expires_at IS NULL
-                        OR uo.expires_at > now()
-                    )
-              )
-        );
-$$;
-
--- Les fonctions de sécurité ne doivent pas être
--- exécutables librement par les utilisateurs anonymes.
-
-REVOKE ALL ON FUNCTION
-    public.is_active_school_member(UUID)
-FROM PUBLIC;
-
-REVOKE ALL ON FUNCTION
-    public.has_school_permission(UUID, TEXT)
-FROM PUBLIC;
-
-GRANT EXECUTE ON FUNCTION
-    public.is_active_school_member(UUID)
-TO authenticated;
-
-GRANT EXECUTE ON FUNCTION
-    public.has_school_permission(UUID, TEXT)
-TO authenticated;
-
--- ---------------------------------------------------------
--- 4. ACTIVATION RLS SUR LES TABLES PRINCIPALES
--- ---------------------------------------------------------
+-- Un appareil enregistré doit appartenir à la même école
+-- que l'entrée correspondante du journal d'audit.
 
 DO $$
-DECLARE
-    t TEXT;
-    tables_to_secure TEXT[] := ARRAY[
-        'schools',
-        'school_licenses',
-        'school_settings',
-        'users',
-        'school_memberships',
-        'roles',
-        'role_permissions',
-        'user_roles',
-        'user_permission_overrides',
-        'audit_logs',
-        'students',
-        'guardians',
-        'student_guardians',
-        'enrollments',
-        'enrollment_documents',
-        'student_transfers',
-        'academic_years',
-        'grade_levels',
-        'teachers',
-        'classes',
-        'subjects',
-        'curriculum_subjects',
-        'teacher_assignments',
-        'assessment_periods',
-        'assessment_types',
-        'assessments',
-        'grade_records',
-        'grading_scales',
-        'grade_mentions',
-        'report_cards',
-        'report_card_subjects',
-        'report_card_history',
-        'attendance_sessions',
-        'attendance_records',
-        'attendance_justifications',
-        'discipline_categories',
-        'discipline_incidents',
-        'discipline_actions',
-        'student_behavior_records',
-        'parent_meetings',
-        'attendance_history',
-        'fee_types',
-        'fee_schedules',
-        'student_financial_aid',
-        'invoices',
-        'invoice_items',
-        'payments',
-        'payment_allocations',
-        'payment_receipts',
-        'expense_categories',
-        'expenses',
-        'cash_sessions',
-        'cash_transactions',
-        'payment_refunds',
-        'sync_devices',
-        'sync_operations',
-        'sync_cursors',
-        'sync_conflicts',
-        'sync_events',
-        'sync_files',
-        'device_license_cache'
-    ];
 BEGIN
-    FOREACH t IN ARRAY tables_to_secure
-    LOOP
-        EXECUTE format(
-            'ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY',
-            t
-        );
-    END LOOP;
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_constraint
+        WHERE conrelid = 'public.audit_logs'::regclass
+          AND conname = 'audit_logs_device_school_fk'
+    ) THEN
+        ALTER TABLE public.audit_logs
+        ADD CONSTRAINT audit_logs_device_school_fk
+        FOREIGN KEY (device_id, school_id)
+        REFERENCES public.sync_devices(id, school_id)
+        ON DELETE RESTRICT
+        NOT VALID;
+    END IF;
 END;
 $$;
 
 -- ---------------------------------------------------------
--- 5. TABLES DE REFERENCE PUBLIQUES
+-- 2. INDEX UTILISATEURS ET PERMISSIONS
 -- ---------------------------------------------------------
 
-ALTER TABLE public.school_editions
-ENABLE ROW LEVEL SECURITY;
+CREATE INDEX IF NOT EXISTS idx_memberships_user_status
+    ON public.school_memberships(user_id, membership_status);
 
-ALTER TABLE public.permissions
-ENABLE ROW LEVEL SECURITY;
+CREATE INDEX IF NOT EXISTS idx_memberships_school_status
+    ON public.school_memberships(school_id, membership_status);
 
-DROP POLICY IF EXISTS school_editions_authenticated_read
-ON public.school_editions;
+CREATE INDEX IF NOT EXISTS idx_roles_school_active
+    ON public.roles(school_id, is_active);
 
-CREATE POLICY school_editions_authenticated_read
-ON public.school_editions
-FOR SELECT
-TO authenticated
-USING (TRUE);
+CREATE INDEX IF NOT EXISTS idx_role_permissions_school_role
+    ON public.role_permissions(school_id, role_id);
 
-DROP POLICY IF EXISTS permissions_authenticated_read
-ON public.permissions;
+CREATE INDEX IF NOT EXISTS idx_user_roles_membership
+    ON public.user_roles(school_id, membership_id);
 
-CREATE POLICY permissions_authenticated_read
-ON public.permissions
-FOR SELECT
-TO authenticated
-USING (TRUE);
+CREATE INDEX IF NOT EXISTS idx_user_roles_role
+    ON public.user_roles(school_id, role_id);
 
--- ---------------------------------------------------------
--- 6. PROFILS UTILISATEURS
--- Un utilisateur peut consulter son propre profil.
--- ---------------------------------------------------------
+CREATE INDEX IF NOT EXISTS idx_permission_overrides_membership
+    ON public.user_permission_overrides(school_id, membership_id);
 
-DROP POLICY IF EXISTS users_read_own
-ON public.users;
+CREATE INDEX IF NOT EXISTS idx_permission_overrides_expiry
+    ON public.user_permission_overrides(expires_at)
+    WHERE expires_at IS NOT NULL;
 
-CREATE POLICY users_read_own
-ON public.users
-FOR SELECT
-TO authenticated
-USING (id = auth.uid());
+CREATE INDEX IF NOT EXISTS idx_audit_logs_school_created
+    ON public.audit_logs(school_id, created_at DESC);
 
-DROP POLICY IF EXISTS users_update_own
-ON public.users;
+CREATE INDEX IF NOT EXISTS idx_audit_logs_school_user
+    ON public.audit_logs(school_id, user_id, created_at DESC);
 
-CREATE POLICY users_update_own
-ON public.users
-FOR UPDATE
-TO authenticated
-USING (id = auth.uid())
-WITH CHECK (id = auth.uid());
+CREATE INDEX IF NOT EXISTS idx_audit_logs_school_action
+    ON public.audit_logs(school_id, action);
 
 -- ---------------------------------------------------------
--- 7. APPARTENANCE AUX ECOLES
--- Un utilisateur consulte sa propre adhésion.
--- Les administrateurs autorisés gèrent les autres.
+-- 3. INDEX ECOLES ET LICENCES
 -- ---------------------------------------------------------
 
-DROP POLICY IF EXISTS memberships_read
-ON public.school_memberships;
+CREATE INDEX IF NOT EXISTS idx_school_licenses_school_status
+    ON public.school_licenses(school_id, status);
 
-CREATE POLICY memberships_read
-ON public.school_memberships
-FOR SELECT
-TO authenticated
-USING (
-    user_id = auth.uid()
-    OR public.has_school_permission(school_id, 'users.view')
-);
+CREATE INDEX IF NOT EXISTS idx_school_licenses_expiry
+    ON public.school_licenses(expires_at);
 
-DROP POLICY IF EXISTS memberships_insert
-ON public.school_memberships;
-
-CREATE POLICY memberships_insert
-ON public.school_memberships
-FOR INSERT
-TO authenticated
-WITH CHECK (
-    public.has_school_permission(school_id, 'users.manage')
-);
-
-DROP POLICY IF EXISTS memberships_update
-ON public.school_memberships;
-
-CREATE POLICY memberships_update
-ON public.school_memberships
-FOR UPDATE
-TO authenticated
-USING (
-    public.has_school_permission(school_id, 'users.manage')
-)
-WITH CHECK (
-    public.has_school_permission(school_id, 'users.manage')
-);
-
--- Aucune suppression directe des adhésions.
+CREATE INDEX IF NOT EXISTS idx_schools_status
+    ON public.schools(status);
 
 -- ---------------------------------------------------------
--- 8. ECOLES ET PARAMETRES
+-- 4. INDEX ELEVES ET INSCRIPTIONS
 -- ---------------------------------------------------------
 
-DROP POLICY IF EXISTS schools_read_member
-ON public.schools;
+CREATE INDEX IF NOT EXISTS idx_students_school_name
+    ON public.students(school_id, last_name, first_name);
 
-CREATE POLICY schools_read_member
-ON public.schools
-FOR SELECT
-TO authenticated
-USING (
-    public.is_active_school_member(id)
-);
+CREATE INDEX IF NOT EXISTS idx_students_school_status
+    ON public.students(school_id, status);
 
-DROP POLICY IF EXISTS schools_update_settings
-ON public.schools;
+CREATE INDEX IF NOT EXISTS idx_guardians_school_name
+    ON public.guardians(school_id, last_name, first_name);
 
-CREATE POLICY schools_update_settings
-ON public.schools
-FOR UPDATE
-TO authenticated
-USING (
-    public.has_school_permission(id, 'settings.manage')
-)
-WITH CHECK (
-    public.has_school_permission(id, 'settings.manage')
-);
+CREATE INDEX IF NOT EXISTS idx_student_guardians_student
+    ON public.student_guardians(school_id, student_id);
 
-DROP POLICY IF EXISTS school_settings_read
-ON public.school_settings;
+CREATE INDEX IF NOT EXISTS idx_student_guardians_guardian
+    ON public.student_guardians(school_id, guardian_id);
 
-CREATE POLICY school_settings_read
-ON public.school_settings
-FOR SELECT
-TO authenticated
-USING (
-    public.is_active_school_member(school_id)
-);
+CREATE INDEX IF NOT EXISTS idx_enrollments_school_year
+    ON public.enrollments(school_id, academic_year_id);
 
-DROP POLICY IF EXISTS school_settings_insert
-ON public.school_settings;
+CREATE INDEX IF NOT EXISTS idx_enrollments_school_class
+    ON public.enrollments(school_id, class_id);
 
-CREATE POLICY school_settings_insert
-ON public.school_settings
-FOR INSERT
-TO authenticated
-WITH CHECK (
-    public.has_school_permission(school_id, 'settings.manage')
-);
+CREATE INDEX IF NOT EXISTS idx_enrollments_student_status
+    ON public.enrollments(school_id, student_id, status);
 
-DROP POLICY IF EXISTS school_settings_update
-ON public.school_settings;
+CREATE INDEX IF NOT EXISTS idx_enrollment_documents_student
+    ON public.enrollment_documents(school_id, student_id);
 
-CREATE POLICY school_settings_update
-ON public.school_settings
-FOR UPDATE
-TO authenticated
-USING (
-    public.has_school_permission(school_id, 'settings.manage')
-)
-WITH CHECK (
-    public.has_school_permission(school_id, 'settings.manage')
-);
+CREATE INDEX IF NOT EXISTS idx_enrollment_documents_enrollment
+    ON public.enrollment_documents(school_id, enrollment_id);
 
--- Les licences ne sont pas directement modifiables
--- par les clients ordinaires.
--- school_licenses : aucune policy client volontairement.
+CREATE INDEX IF NOT EXISTS idx_student_transfers_student_date
+    ON public.student_transfers(school_id, student_id, transfer_date DESC);
+
+CREATE INDEX IF NOT EXISTS idx_student_transfers_year
+    ON public.student_transfers(school_id, academic_year_id);
 
 -- ---------------------------------------------------------
--- 9. ROLES ET ATTRIBUTION DES PERMISSIONS
+-- 5. INDEX ANNEES, CLASSES ET ENSEIGNANTS
 -- ---------------------------------------------------------
 
-DROP POLICY IF EXISTS roles_read
-ON public.roles;
+CREATE INDEX IF NOT EXISTS idx_academic_years_school_dates
+    ON public.academic_years(school_id, start_date, end_date);
 
-CREATE POLICY roles_read
-ON public.roles
-FOR SELECT
-TO authenticated
-USING (
-    public.is_active_school_member(school_id)
-);
+CREATE INDEX IF NOT EXISTS idx_grade_levels_school
+    ON public.grade_levels(school_id);
 
-DROP POLICY IF EXISTS roles_insert
-ON public.roles;
+CREATE INDEX IF NOT EXISTS idx_classes_school_year
+    ON public.classes(school_id, academic_year_id);
 
-CREATE POLICY roles_insert
-ON public.roles
-FOR INSERT
-TO authenticated
-WITH CHECK (
-    public.has_school_permission(school_id, 'roles.manage')
-);
+CREATE INDEX IF NOT EXISTS idx_classes_school_grade
+    ON public.classes(school_id, grade_level_id);
 
-DROP POLICY IF EXISTS roles_update
-ON public.roles;
+CREATE INDEX IF NOT EXISTS idx_teachers_school_status
+    ON public.teachers(school_id);
 
-CREATE POLICY roles_update
-ON public.roles
-FOR UPDATE
-TO authenticated
-USING (
-    public.has_school_permission(school_id, 'roles.manage')
-)
-WITH CHECK (
-    public.has_school_permission(school_id, 'roles.manage')
-);
+CREATE INDEX IF NOT EXISTS idx_subjects_school
+    ON public.subjects(school_id);
 
-DROP POLICY IF EXISTS roles_delete
-ON public.roles;
+CREATE INDEX IF NOT EXISTS idx_curriculum_subjects_grade
+    ON public.curriculum_subjects(school_id, grade_level_id);
 
-CREATE POLICY roles_delete
-ON public.roles
-FOR DELETE
-TO authenticated
-USING (
-    public.has_school_permission(school_id, 'roles.manage')
-);
+CREATE INDEX IF NOT EXISTS idx_teacher_assignments_teacher
+    ON public.teacher_assignments(school_id, teacher_id);
 
-DROP POLICY IF EXISTS role_permissions_read
-ON public.role_permissions;
-
-CREATE POLICY role_permissions_read
-ON public.role_permissions
-FOR SELECT
-TO authenticated
-USING (
-    public.is_active_school_member(school_id)
-);
-
-DROP POLICY IF EXISTS role_permissions_insert
-ON public.role_permissions;
-
-CREATE POLICY role_permissions_insert
-ON public.role_permissions
-FOR INSERT
-TO authenticated
-WITH CHECK (
-    public.has_school_permission(school_id, 'roles.manage')
-);
-
-DROP POLICY IF EXISTS role_permissions_delete
-ON public.role_permissions;
-
-CREATE POLICY role_permissions_delete
-ON public.role_permissions
-FOR DELETE
-TO authenticated
-USING (
-    public.has_school_permission(school_id, 'roles.manage')
-);
-
-DROP POLICY IF EXISTS user_roles_read
-ON public.user_roles;
-
-CREATE POLICY user_roles_read
-ON public.user_roles
-FOR SELECT
-TO authenticated
-USING (
-    public.has_school_permission(school_id, 'users.view')
-    OR EXISTS (
-        SELECT 1
-        FROM public.school_memberships sm
-        WHERE sm.id = membership_id
-          AND sm.user_id = auth.uid()
-          AND sm.school_id = school_id
-    )
-);
-
-DROP POLICY IF EXISTS user_roles_insert
-ON public.user_roles;
-
-CREATE POLICY user_roles_insert
-ON public.user_roles
-FOR INSERT
-TO authenticated
-WITH CHECK (
-    public.has_school_permission(school_id, 'users.manage')
-);
-
-DROP POLICY IF EXISTS user_roles_update
-ON public.user_roles;
-
-CREATE POLICY user_roles_update
-ON public.user_roles
-FOR UPDATE
-TO authenticated
-USING (
-    public.has_school_permission(school_id, 'users.manage')
-)
-WITH CHECK (
-    public.has_school_permission(school_id, 'users.manage')
-);
-
-DROP POLICY IF EXISTS user_roles_delete
-ON public.user_roles;
-
-CREATE POLICY user_roles_delete
-ON public.user_roles
-FOR DELETE
-TO authenticated
-USING (
-    public.has_school_permission(school_id, 'users.manage')
-);
-
-DROP POLICY IF EXISTS user_overrides_read
-ON public.user_permission_overrides;
-
-CREATE POLICY user_overrides_read
-ON public.user_permission_overrides
-FOR SELECT
-TO authenticated
-USING (
-    public.has_school_permission(school_id, 'users.view')
-);
-
-DROP POLICY IF EXISTS user_overrides_insert
-ON public.user_permission_overrides;
-
-CREATE POLICY user_overrides_insert
-ON public.user_permission_overrides
-FOR INSERT
-TO authenticated
-WITH CHECK (
-    public.has_school_permission(school_id, 'users.manage')
-);
-
-DROP POLICY IF EXISTS user_overrides_update
-ON public.user_permission_overrides;
-
-CREATE POLICY user_overrides_update
-ON public.user_permission_overrides
-FOR UPDATE
-TO authenticated
-USING (
-    public.has_school_permission(school_id, 'users.manage')
-)
-WITH CHECK (
-    public.has_school_permission(school_id, 'users.manage')
-);
-
-DROP POLICY IF EXISTS user_overrides_delete
-ON public.user_permission_overrides;
-
-CREATE POLICY user_overrides_delete
-ON public.user_permission_overrides
-FOR DELETE
-TO authenticated
-USING (
-    public.has_school_permission(school_id, 'users.manage')
-);
+CREATE INDEX IF NOT EXISTS idx_teacher_assignments_class
+    ON public.teacher_assignments(school_id, class_id);
 
 -- ---------------------------------------------------------
--- 10. JOURNAL D'AUDIT : LECTURE UNIQUEMENT
+-- 6. INDEX NOTES ET BULLETINS
 -- ---------------------------------------------------------
 
-DROP POLICY IF EXISTS audit_logs_read
-ON public.audit_logs;
+CREATE INDEX IF NOT EXISTS idx_assessment_periods_year
+    ON public.assessment_periods(school_id, academic_year_id);
 
-CREATE POLICY audit_logs_read
-ON public.audit_logs
-FOR SELECT
-TO authenticated
-USING (
-    public.has_school_permission(school_id, 'audit.view')
-);
+CREATE INDEX IF NOT EXISTS idx_assessments_class_date
+    ON public.assessments(school_id, class_id, assessment_date);
 
--- Pas de policy UPDATE, DELETE ou INSERT pour les clients.
--- L'écriture doit être réalisée par une fonction serveur
--- contrôlée ou un service backend de confiance.
+CREATE INDEX IF NOT EXISTS idx_assessments_subject
+    ON public.assessments(school_id, subject_id);
+
+CREATE INDEX IF NOT EXISTS idx_grade_records_assessment
+    ON public.grade_records(school_id, assessment_id);
+
+CREATE INDEX IF NOT EXISTS idx_grade_records_enrollment
+    ON public.grade_records(school_id, enrollment_id);
+
+CREATE INDEX IF NOT EXISTS idx_report_cards_enrollment_year
+    ON public.report_cards(school_id, enrollment_id, academic_year_id);
+
+CREATE INDEX IF NOT EXISTS idx_report_cards_status
+    ON public.report_cards(school_id, status);
+
+CREATE INDEX IF NOT EXISTS idx_report_card_subjects_card
+    ON public.report_card_subjects(school_id, report_card_id);
+
+CREATE INDEX IF NOT EXISTS idx_report_card_history_card
+    ON public.report_card_history(school_id, report_card_id);
 
 -- ---------------------------------------------------------
--- 11. POLITIQUES DES TABLES METIER
--- Chaque table possède ses permissions propres.
--- Les suppressions ne sont autorisées que si un code
--- de permission explicite existe.
+-- 7. INDEX PRESENCES ET DISCIPLINE
 -- ---------------------------------------------------------
 
-DO $$
-DECLARE
-    r RECORD;
-    table_name TEXT;
-    read_permission TEXT;
-    insert_permission TEXT;
-    update_permission TEXT;
-    delete_permission TEXT;
-    policy_name TEXT;
-BEGIN
-    FOR r IN
-        SELECT *
-        FROM (
-            VALUES
-            ('students','students.view','students.create','students.edit','students.delete'),
-            ('guardians','students.view','students.create','students.edit','students.delete'),
-            ('student_guardians','students.view','students.create','students.edit','students.delete'),
-            ('enrollments','enrollments.view','enrollments.create','enrollments.edit',NULL),
-            ('enrollment_documents','enrollments.view','enrollments.create','enrollments.edit',NULL),
-            ('student_transfers','enrollments.view','enrollments.create','enrollments.edit',NULL),
+CREATE INDEX IF NOT EXISTS idx_attendance_sessions_year_class
+    ON public.attendance_sessions(school_id, academic_year_id, class_id);
 
-            ('academic_years','settings.view','settings.manage','settings.manage','settings.manage'),
-            ('grade_levels','settings.view','settings.manage','settings.manage','settings.manage'),
-            ('teachers','teachers.view','teachers.create','teachers.edit',NULL),
-            ('classes','classes.view','classes.create','classes.edit','classes.delete'),
-            ('subjects','classes.view','classes.create','classes.edit','classes.delete'),
-            ('curriculum_subjects','classes.view','classes.create','classes.edit','classes.delete'),
-            ('teacher_assignments','teachers.view','teachers.create','teachers.edit',NULL),
+CREATE INDEX IF NOT EXISTS idx_attendance_records_school_status
+    ON public.attendance_records(school_id, status);
 
-            ('assessment_periods','grades.view','grades.create','grades.edit','grades.validate'),
-            ('assessment_types','grades.view','grades.create','grades.edit',NULL),
-            ('assessments','grades.view','grades.create','grades.edit','grades.validate'),
-            ('grade_records','grades.view','grades.create','grades.edit','grades.validate'),
-            ('grading_scales','grades.view','grades.create','grades.edit','grades.validate'),
-            ('grade_mentions','grades.view','grades.create','grades.edit','grades.validate'),
-            ('report_cards','reports.view','reports.create','reports.validate','reports.validate'),
-            ('report_card_subjects','reports.view','reports.create','reports.validate','reports.validate'),
-            ('report_card_history','reports.view',NULL,NULL,NULL),
+CREATE INDEX IF NOT EXISTS idx_attendance_justifications_record
+    ON public.attendance_justifications(school_id, attendance_record_id);
 
-            ('attendance_sessions','attendance.view','attendance.create','attendance.edit',NULL),
-            ('attendance_records','attendance.view','attendance.create','attendance.edit',NULL),
-            ('attendance_justifications','attendance.view','attendance.create','attendance.edit',NULL),
-            ('discipline_categories','discipline.view','discipline.manage','discipline.manage','discipline.manage'),
-            ('discipline_incidents','discipline.view','discipline.manage','discipline.manage',NULL),
-            ('discipline_actions','discipline.view','discipline.sanction','discipline.sanction',NULL),
-            ('student_behavior_records','discipline.view','discipline.manage','discipline.manage',NULL),
-            ('parent_meetings','discipline.view','discipline.manage','discipline.manage',NULL),
-            ('attendance_history','attendance.view',NULL,NULL,NULL),
+CREATE INDEX IF NOT EXISTS idx_discipline_incidents_year
+    ON public.discipline_incidents(school_id, academic_year_id);
 
-            ('fee_types','finance.view','finance.manage','finance.manage','finance.manage'),
-            ('fee_schedules','finance.view','finance.manage','finance.manage','finance.manage'),
-            ('student_financial_aid','finance.view','finance.manage','finance.manage',NULL),
-            ('invoices','finance.view','finance.create_invoice','finance.create_invoice',NULL),
-            ('invoice_items','finance.view','finance.create_invoice','finance.create_invoice',NULL),
-            ('payments','finance.view','finance.create_payment','finance.create_payment',NULL),
-            ('payment_allocations','finance.view','finance.create_payment','finance.create_payment',NULL),
-            ('payment_receipts','finance.view','finance.create_payment',NULL,NULL),
-            ('expense_categories','finance.view','finance.manage_expenses','finance.manage_expenses','finance.manage_expenses'),
-            ('expenses','finance.view','finance.manage_expenses','finance.manage_expenses',NULL),
-            ('cash_sessions','finance.view','finance.manage_cash','finance.manage_cash',NULL),
-            ('cash_transactions','finance.view','finance.manage_cash','finance.manage_cash',NULL),
-            ('payment_refunds','finance.view','finance.refund','finance.refund',NULL),
+CREATE INDEX IF NOT EXISTS idx_discipline_actions_status
+    ON public.discipline_actions(school_id, status);
 
-            ('sync_devices','sync.use','sync.use','sync.manage',NULL),
-            ('sync_operations','sync.use','sync.use','sync.manage',NULL),
-            ('sync_cursors','sync.use','sync.use','sync.use',NULL),
-            ('sync_conflicts','sync.use','sync.manage','sync.manage',NULL),
-            ('sync_events','sync.manage','sync.manage',NULL,NULL),
-            ('sync_files','sync.use','sync.use','sync.use',NULL),
-            ('device_license_cache','licenses.view',NULL,NULL,NULL)
-        ) AS permissions_map(
-            table_name,
-            read_permission,
-            insert_permission,
-            update_permission,
-            delete_permission
-        )
-    LOOP
-        table_name := r.table_name;
-        read_permission := r.read_permission;
-        insert_permission := r.insert_permission;
-        update_permission := r.update_permission;
-        delete_permission := r.delete_permission;
+CREATE INDEX IF NOT EXISTS idx_behavior_records_year
+    ON public.student_behavior_records(school_id, academic_year_id);
 
-        -- SELECT
-        IF read_permission IS NOT NULL THEN
-            policy_name := table_name || '_permission_select';
-            EXECUTE format(
-                'DROP POLICY IF EXISTS %I ON public.%I',
-                policy_name, table_name
-            );
-           
+CREATE INDEX IF NOT EXISTS idx_parent_meetings_status
+    ON public.parent_meetings(school_id, status);
+
+-- ---------------------------------------------------------
+-- 8. INDEX FINANCES
+-- ---------------------------------------------------------
+
+CREATE INDEX IF NOT EXISTS idx_fee_types_school_active
+    ON public.fee_types(school_id, is_active);
+
+CREATE INDEX IF NOT EXISTS idx_fee_schedules_type
+    ON public.fee_schedules(school_id, fee_type_id);
+
+CREATE INDEX IF NOT EXISTS idx_financial_aid_status
+    ON public.student_financial_aid(school_id, status);
+
+CREATE INDEX IF NOT EXISTS idx_invoices_year
+    ON public.invoices(school_id, academic_year_id);
+
+CREATE INDEX IF NOT EXISTS idx_invoice_items_fee_type
+    ON public.invoice_items(school_id, fee_type_id);
+
+CREATE INDEX IF NOT EXISTS idx_payments_enrollment
+    ON public.payments(school_id, enrollment_id);
+
+CREATE INDEX IF NOT EXISTS idx_payment_allocations_payment
+    ON public.payment_allocations(school_id, payment_id);
+
+CREATE INDEX IF NOT EXISTS idx_payment_receipts_payment
+    ON public.payment_receipts(school_id, payment_id);
+
+CREATE INDEX IF NOT EXISTS idx_expenses_category
+    ON public.expenses(school_id, category_id);
+
+CREATE INDEX IF NOT EXISTS idx_cash_transactions_date
+    ON public.cash_transactions(school_id, transaction_date DESC);
+
+CREATE INDEX IF NOT EXISTS idx_cash_transactions_payment
+    ON public.cash_transactions(school_id, payment_id);
+
+CREATE INDEX IF NOT EXISTS idx_cash_transactions_expense
+    ON public.cash_transactions(school_id, expense_id);
+
+-- ---------------------------------------------------------
+-- 9. INDEX SYNCHRONISATION
+-- ---------------------------------------------------------
+
+CREATE INDEX IF NOT EXISTS idx_sync_devices_membership
+    ON public.sync_devices(school_id, membership_id);
+
+CREATE INDEX IF NOT EXISTS idx_sync_operations_user
+    ON public.sync_operations(school_id, user_id, received_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_sync_conflicts_operation
+    ON public.sync_conflicts(school_id, operation_id);
+
+CREATE INDEX IF NOT EXISTS idx_sync_events_device
+    ON public.sync_events(school_id, device_id, occurred_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_sync_files_entity
+    ON public.sync_files(school_id, entity_name, entity_id);
+
+-- ---------------------------------------------------------
+-- 10. VALIDATION DES CONTRAINTES
+-- ---------------------------------------------------------
+
+-- Valide la relation appareil / école dans les journaux.
+-- Si des données historiques ne respectent pas la relation,
+-- PostgreSQL interrompt la transaction au lieu de les ignorer.
+
+ALTER TABLE public.audit_logs
+VALIDATE CONSTRAINT audit_logs_device_school_fk;
+
+-- ---------------------------------------------------------
+-- 11. STATISTIQUES POUR L'OPTIMISEUR SQL
+-- ---------------------------------------------------------
+
+ANALYZE public.schools;
+ANALYZE public.school_memberships;
+ANALYZE public.students;
+ANALYZE public.enrollments;
+ANALYZE public.classes;
+ANALYZE public.grade_records;
+ANALYZE public.report_cards;
+ANALYZE public.attendance_records;
+ANALYZE public.invoices;
+ANALYZE public.payments;
+ANALYZE public.sync_operations;
+
+COMMIT;
