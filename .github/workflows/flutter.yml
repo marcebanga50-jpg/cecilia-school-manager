@@ -37,6 +37,14 @@ jobs:
       - name: Show Flutter version
         run: flutter --version
 
+      - name: Generate missing Android platform files
+        run: flutter create --platforms=android .
+
+      - name: Verify Android Gradle project
+        run: |
+          test -d android
+          test -f android/app/build.gradle || test -f android/app/build.gradle.kts
+
       - name: Install dependencies
         run: flutter pub get
 
