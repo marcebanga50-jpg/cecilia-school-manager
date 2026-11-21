@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() {
   runApp(const CeciliaSchoolManager());
@@ -167,7 +167,7 @@ class _SchoolDashboardState extends State<SchoolDashboard> {
                     _formField(prenomController, 'Prénom'),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
-                      value: sexe,
+                      initialValue: sexe,
                       decoration: const InputDecoration(labelText: 'Sexe'),
                       items: const ['Masculin', 'Féminin']
                           .map((value) => DropdownMenuItem(
@@ -187,7 +187,7 @@ class _SchoolDashboardState extends State<SchoolDashboard> {
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
-                      value: classe,
+                      initialValue: classe,
                       isExpanded: true,
                       decoration: const InputDecoration(labelText: 'Classe'),
                       items: classes
@@ -629,7 +629,7 @@ class _SchoolDashboardState extends State<SchoolDashboard> {
         color: Colors.white,
         borderRadius: BorderRadius.circular(15),
         boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.035), blurRadius: 10),
+          BoxShadow(color: Colors.black.withValues(alpha: 0.035), blurRadius: 10),
         ],
       ),
       child: Column(
@@ -886,7 +886,7 @@ class _StudentsPageState extends State<StudentsPage> {
               SizedBox(
                 width: MediaQuery.of(context).size.width < 520 ? 125 : 180,
                 child: DropdownButtonFormField<String>(
-                  value: selectedClass,
+                  initialValue: selectedClass,
                   isExpanded: true,
                   decoration: const InputDecoration(labelText: 'Classe'),
                   items: classFilters
