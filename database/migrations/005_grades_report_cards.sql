@@ -1,12 +1,17 @@
 
+-- ============================================================
+-- CECILIA SCHOOL MANAGER
+-- MIGRATION 005 : GRADES AND REPORT CARDS
+-- VERSION CORRIGEE
+-- PostgreSQL / Supabase
+-- ============================================================
+
 BEGIN;
 
--- =====================================================
--- 005 : NOTES, EVALUATIONS ET BULLETINS SCOLAIRES
--- CECILIA SCHOOL MANAGER
--- =====================================================
-
+-- ============================================================
 -- 1. PERIODES D'EVALUATION
+-- ============================================================
+
 CREATE TABLE IF NOT EXISTS public.assessment_periods (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     school_id UUID NOT NULL REFERENCES public.schools(id),
@@ -33,11 +38,17 @@ CREATE TABLE IF NOT EXISTS public.assessment_periods (
         UNIQUE (school_id, academic_year_id, period_code),
 
     CONSTRAINT assessment_period_id_school_unique
-        UNIQUE (id, school_id)
+        UNIQUE (id, school_id),
+
+    CONSTRAINT assessment_period_id_school_year_unique
+        UNIQUE (id, school_id, academic_year_id)
 );
 
 
+-- ============================================================
 -- 2. TYPES D'EVALUATIONS
+-- ============================================================
+
 CREATE TABLE IF NOT EXISTS public.assessment_types (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     school_id UUID NOT NULL REFERENCES public.schools(id),
@@ -55,7 +66,10 @@ CREATE TABLE IF NOT EXISTS public.assessment_types (
 );
 
 
+-- ============================================================
 -- 3. EVALUATIONS
+-- ============================================================
+
 CREATE TABLE IF NOT EXISTS public.assessments (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     school_id UUID NOT NULL REFERENCES public.schools(id),
@@ -79,8 +93,16 @@ CREATE TABLE IF NOT EXISTS public.assessments (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 
     CONSTRAINT assessments_period_fk
-        FOREIGN KEY (assessment_period_id, school_id)
-        REFERENCES public.assessment_periods(id, school_id),
+        FOREIGN KEY (
+            assessment_period_id,
+            school_id,
+            academic_year_id
+        )
+        REFERENCES public.assessment_periods(
+            id,
+            school_id,
+            academic_year_id
+        ),
 
     CONSTRAINT assessments_class_fk
         FOREIGN KEY (class_id, school_id, academic_year_id)
@@ -99,16 +121,26 @@ CREATE TABLE IF NOT EXISTS public.assessments (
         REFERENCES public.assessment_types(id, school_id),
 
     CONSTRAINT assessments_id_school_unique
-        UNIQUE (id, school_id)
+        UNIQUE (id, school_id),
+
+    CONSTRAINT assessments_id_school_class_year_unique
+        UNIQUE (id, school_id, class_id, academic_year_id)
 );
 
 
+-- ============================================================
 -- 4. NOTES DES ELEVES
+-- Chaque note est liee a l'inscription et a la classe
+-- exactes de l'evaluation.
+-- ============================================================
+
 CREATE TABLE IF NOT EXISTS public.grade_records (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     school_id UUID NOT NULL REFERENCES public.schools(id),
     assessment_id UUID NOT NULL,
     enrollment_id UUID NOT NULL,
+    class_id UUID NOT NULL,
+    academic_year_id UUID NOT NULL,
     score NUMERIC(7,2),
     is_absent BOOLEAN NOT NULL DEFAULT FALSE,
     is_excused BOOLEAN NOT NULL DEFAULT FALSE,
@@ -120,18 +152,54 @@ CREATE TABLE IF NOT EXISTS public.grade_records (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 
     CONSTRAINT grade_records_assessment_fk
-        FOREIGN KEY (assessment_id, school_id)
-        REFERENCES public.assessments(id, school_id),
+        FOREIGN KEY (
+            assessment_id,
+            school_id,
+            class_id,
+            academic_year_id
+        )
+        REFERENCES public.assessments(
+            id,
+            school_id,
+            class_id,
+            academic_year_id
+        ),
 
     CONSTRAINT grade_records_enrollment_fk
-        FOREIGN KEY (enrollment_id, school_id)
-        REFERENCES public.enrollments(id, school_id),
+        FOREIGN KEY (
+            enrollment_id,
+            school_id,
+            class_id,
+            academic_year_id
+        )
+        REFERENCES public.enrollments(
+            id,
+            school_id,
+            class_id,
+            academic_year_id
+        ),
 
     CONSTRAINT grade_records_score_check
         CHECK (score IS NULL OR score >= 0),
 
     CONSTRAINT grade_records_absence_check
-        CHECK (NOT is_absent OR score IS NULL),
+        CHECK (
+            NOT is_absent
+            OR score IS NULL
+        ),
+
+    CONSTRAINT grade_records_excused_check
+        CHECK (
+            NOT is_excused
+            OR is_absent
+        ),
+
+    CONSTRAINT grade_records_validation_check
+        CHECK (
+            (validated_by IS NULL AND validated_at IS NULL)
+            OR
+            (validated_by IS NOT NULL AND validated_at IS NOT NULL)
+        ),
 
     CONSTRAINT grade_records_unique
         UNIQUE (assessment_id, enrollment_id),
@@ -141,7 +209,10 @@ CREATE TABLE IF NOT EXISTS public.grade_records (
 );
 
 
+-- ============================================================
 -- 5. BAREMES DE NOTATION
+-- ============================================================
+
 CREATE TABLE IF NOT EXISTS public.grading_scales (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     school_id UUID NOT NULL REFERENCES public.schools(id),
@@ -165,8 +236,16 @@ CREATE TABLE IF NOT EXISTS public.grading_scales (
         UNIQUE (id, school_id)
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS
+uq_default_grading_scale_per_school
+ON public.grading_scales(school_id)
+WHERE is_default = TRUE;
 
--- 6. APPRECIATIONS ET MENTIONS
+
+-- ============================================================
+-- 6. MENTIONS ET APPRECIATIONS
+-- ============================================================
+
 CREATE TABLE IF NOT EXISTS public.grade_mentions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     school_id UUID NOT NULL REFERENCES public.schools(id),
@@ -182,16 +261,24 @@ CREATE TABLE IF NOT EXISTS public.grade_mentions (
         REFERENCES public.grading_scales(id, school_id),
 
     CONSTRAINT grade_mentions_range_check
-        CHECK (maximum_average >= minimum_average)
+        CHECK (maximum_average >= minimum_average),
+
+    CONSTRAINT grade_mentions_minimum_check
+        CHECK (minimum_average >= 0)
 );
 
 
+-- ============================================================
 -- 7. BULLETINS SCOLAIRES
+-- ============================================================
+
 CREATE TABLE IF NOT EXISTS public.report_cards (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     school_id UUID NOT NULL REFERENCES public.schools(id),
     enrollment_id UUID NOT NULL,
     assessment_period_id UUID NOT NULL,
+    academic_year_id UUID NOT NULL,
+    class_id UUID NOT NULL,
     general_average NUMERIC(7,2),
     class_rank INTEGER,
     total_students INTEGER,
@@ -212,12 +299,30 @@ CREATE TABLE IF NOT EXISTS public.report_cards (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 
     CONSTRAINT report_cards_enrollment_fk
-        FOREIGN KEY (enrollment_id, school_id)
-        REFERENCES public.enrollments(id, school_id),
+        FOREIGN KEY (
+            enrollment_id,
+            school_id,
+            class_id,
+            academic_year_id
+        )
+        REFERENCES public.enrollments(
+            id,
+            school_id,
+            class_id,
+            academic_year_id
+        ),
 
     CONSTRAINT report_cards_period_fk
-        FOREIGN KEY (assessment_period_id, school_id)
-        REFERENCES public.assessment_periods(id, school_id),
+        FOREIGN KEY (
+            assessment_period_id,
+            school_id,
+            academic_year_id
+        )
+        REFERENCES public.assessment_periods(
+            id,
+            school_id,
+            academic_year_id
+        ),
 
     CONSTRAINT report_cards_average_check
         CHECK (
@@ -231,6 +336,23 @@ CREATE TABLE IF NOT EXISTS public.report_cards (
     CONSTRAINT report_cards_students_check
         CHECK (total_students IS NULL OR total_students > 0),
 
+    CONSTRAINT report_cards_absences_check
+        CHECK (total_absences >= 0 AND total_late_arrivals >= 0),
+
+    CONSTRAINT report_cards_validation_check
+        CHECK (
+            (validated_by IS NULL AND validated_at IS NULL)
+            OR
+            (validated_by IS NOT NULL AND validated_at IS NOT NULL)
+        ),
+
+    CONSTRAINT report_cards_publication_check
+        CHECK (
+            (published_by IS NULL AND published_at IS NULL)
+            OR
+            (published_by IS NOT NULL AND published_at IS NOT NULL)
+        ),
+
     CONSTRAINT report_cards_unique
         UNIQUE (enrollment_id, assessment_period_id),
 
@@ -239,7 +361,10 @@ CREATE TABLE IF NOT EXISTS public.report_cards (
 );
 
 
--- 8. DETAIL DES MATIERES DANS LE BULLETIN
+-- ============================================================
+-- 8. DETAILS DES MATIERES DANS LE BULLETIN
+-- ============================================================
+
 CREATE TABLE IF NOT EXISTS public.report_card_subjects (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     school_id UUID NOT NULL REFERENCES public.schools(id),
@@ -277,7 +402,10 @@ CREATE TABLE IF NOT EXISTS public.report_card_subjects (
 );
 
 
--- 9. HISTORIQUE DES VALIDATIONS ET PUBLICATIONS
+-- ============================================================
+-- 9. HISTORIQUE DES BULLETINS
+-- ============================================================
+
 CREATE TABLE IF NOT EXISTS public.report_card_history (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     school_id UUID NOT NULL REFERENCES public.schools(id),
@@ -301,7 +429,57 @@ CREATE TABLE IF NOT EXISTS public.report_card_history (
 );
 
 
--- 10. INDEX DE RECHERCHE
+-- ============================================================
+-- 10. CONTROLE DES NOTES
+-- La note ne peut pas depasser le bareme de l'evaluation.
+-- ============================================================
+
+CREATE OR REPLACE FUNCTION public.validate_grade_record()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+DECLARE
+    v_max_score NUMERIC(7,2);
+BEGIN
+    SELECT a.max_score
+    INTO v_max_score
+    FROM public.assessments a
+    WHERE a.id = NEW.assessment_id
+      AND a.school_id = NEW.school_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Evaluation introuvable pour cette ecole';
+    END IF;
+
+    IF NEW.score IS NOT NULL AND NEW.score > v_max_score THEN
+        RAISE EXCEPTION
+            'La note (%) depasse le maximum autorise (%)',
+            NEW.score, v_max_score;
+    END IF;
+
+    IF NEW.validated_at IS NOT NULL
+       AND NEW.validated_by IS NULL THEN
+        RAISE EXCEPTION 'Validateur obligatoire';
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_validate_grade_record
+ON public.grade_records;
+
+CREATE TRIGGER trg_validate_grade_record
+BEFORE INSERT OR UPDATE ON public.grade_records
+FOR EACH ROW
+EXECUTE FUNCTION public.validate_grade_record();
+
+
+-- ============================================================
+-- 11. INDEX DE RECHERCHE
+-- ============================================================
+
 CREATE INDEX IF NOT EXISTS idx_assessment_periods_year
 ON public.assessment_periods(school_id, academic_year_id);
 
@@ -323,6 +501,9 @@ ON public.report_cards(school_id, enrollment_id);
 CREATE INDEX IF NOT EXISTS idx_report_cards_period
 ON public.report_cards(school_id, assessment_period_id);
 
+CREATE INDEX IF NOT EXISTS idx_report_cards_status
+ON public.report_cards(school_id, status);
+
 CREATE INDEX IF NOT EXISTS idx_report_subjects_report
 ON public.report_card_subjects(school_id, report_card_id);
 
@@ -330,34 +511,48 @@ CREATE INDEX IF NOT EXISTS idx_report_history_card
 ON public.report_card_history(school_id, report_card_id);
 
 
--- 11. MISE A JOUR AUTOMATIQUE DES DATES
-DROP TRIGGER IF EXISTS update_assessment_periods_updated_at
+-- ============================================================
+-- 12. TRIGGERS updated_at
+-- ============================================================
+
+DROP TRIGGER IF EXISTS trg_assessment_periods_updated_at
 ON public.assessment_periods;
 
-CREATE TRIGGER update_assessment_periods_updated_at
+CREATE TRIGGER trg_assessment_periods_updated_at
 BEFORE UPDATE ON public.assessment_periods
-FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+FOR EACH ROW
+EXECUTE FUNCTION public.set_updated_at();
 
-DROP TRIGGER IF EXISTS update_assessments_updated_at
+
+DROP TRIGGER IF EXISTS trg_assessments_updated_at
 ON public.assessments;
 
-CREATE TRIGGER update_assessments_updated_at
+CREATE TRIGGER trg_assessments_updated_at
 BEFORE UPDATE ON public.assessments
-FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+FOR EACH ROW
+EXECUTE FUNCTION public.set_updated_at();
 
-DROP TRIGGER IF EXISTS update_grade_records_updated_at
+
+DROP TRIGGER IF EXISTS trg_grade_records_updated_at
 ON public.grade_records;
 
-CREATE TRIGGER update_grade_records_updated_at
+CREATE TRIGGER trg_grade_records_updated_at
 BEFORE UPDATE ON public.grade_records
-FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+FOR EACH ROW
+EXECUTE FUNCTION public.set_updated_at();
 
-DROP TRIGGER IF EXISTS update_report_cards_updated_at
+
+DROP TRIGGER IF EXISTS trg_report_cards_updated_at
 ON public.report_cards;
 
-CREATE TRIGGER update_report_cards_updated_at
+CREATE TRIGGER trg_report_cards_updated_at
 BEFORE UPDATE ON public.report_cards
-FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+FOR EACH ROW
+EXECUTE FUNCTION public.set_updated_at();
+
 
 COMMIT;
 
+-- ============================================================
+-- FIN MIGRATION 005
+-- ============================================================
