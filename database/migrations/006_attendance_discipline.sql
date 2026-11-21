@@ -2,590 +2,576 @@
 BEGIN;
 
 -- =========================================================
--- 007_FINANCE
--- Frais scolaires, factures, paiements, dépenses et caisses
--- Devise par défaut : XAF
+-- CECILIA SCHOOL MANAGER
+-- MIGRATION 006 : ATTENDANCE AND DISCIPLINE
+-- Presences, absences, retards et discipline
+-- PostgreSQL / Supabase
 -- =========================================================
 
 -- ---------------------------------------------------------
--- 1. TYPES DE FRAIS
+-- 1. SEANCES DE PRESENCE
+-- Une feuille de presence par classe, date et seance.
 -- ---------------------------------------------------------
 
-CREATE TABLE IF NOT EXISTS public.fee_types (
+CREATE TABLE IF NOT EXISTS public.attendance_sessions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    school_id UUID NOT NULL REFERENCES public.schools(id) ON DELETE RESTRICT,
-    name TEXT NOT NULL,
-    description TEXT,
-    is_mandatory BOOLEAN NOT NULL DEFAULT TRUE,
-    is_active BOOLEAN NOT NULL DEFAULT TRUE,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 
-    CONSTRAINT fee_type_name_unique UNIQUE (school_id, name),
-    CONSTRAINT fee_type_id_school_unique UNIQUE (id, school_id)
-);
+    school_id UUID NOT NULL
+        REFERENCES public.schools(id) ON DELETE RESTRICT,
 
--- ---------------------------------------------------------
--- 2. GRILLE DES FRAIS PAR ANNEE ET PAR CLASSE
--- ---------------------------------------------------------
-
-CREATE TABLE IF NOT EXISTS public.fee_schedules (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    school_id UUID NOT NULL REFERENCES public.schools(id) ON DELETE RESTRICT,
     academic_year_id UUID NOT NULL,
-    grade_level_id UUID,
-    fee_type_id UUID NOT NULL,
-    amount NUMERIC(14,2) NOT NULL CHECK (amount >= 0),
-    currency CHAR(3) NOT NULL DEFAULT 'XAF'
-        CHECK (currency ~ '^[A-Z]{3}$'),
-    due_date DATE,
-    installment_number INTEGER NOT NULL DEFAULT 1
-        CHECK (installment_number > 0),
-    description TEXT,
-    is_active BOOLEAN NOT NULL DEFAULT TRUE,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    class_id UUID NOT NULL,
 
-    CONSTRAINT fee_schedule_year_fk
+    session_date DATE NOT NULL,
+    session_name TEXT NOT NULL DEFAULT 'Journée complète',
+
+    start_time TIME,
+    end_time TIME,
+
+    status TEXT NOT NULL DEFAULT 'open'
+        CHECK (status IN ('open', 'completed', 'validated', 'cancelled')),
+
+    notes TEXT,
+
+    recorded_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
+    validated_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
+    validated_at TIMESTAMPTZ,
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT attendance_session_class_fk
+        FOREIGN KEY (class_id, school_id, academic_year_id)
+        REFERENCES public.classes(id, school_id, academic_year_id)
+        ON DELETE RESTRICT,
+
+    CONSTRAINT attendance_session_year_fk
         FOREIGN KEY (academic_year_id, school_id)
         REFERENCES public.academic_years(id, school_id)
         ON DELETE RESTRICT,
 
-    CONSTRAINT fee_schedule_grade_fk
-        FOREIGN KEY (grade_level_id, school_id)
-        REFERENCES public.grade_levels(id, school_id)
-        ON DELETE RESTRICT,
+    CONSTRAINT attendance_session_time_check
+        CHECK (
+            start_time IS NULL
+            OR end_time IS NULL
+            OR end_time > start_time
+        ),
 
-    CONSTRAINT fee_schedule_type_fk
-        FOREIGN KEY (fee_type_id, school_id)
-        REFERENCES public.fee_types(id, school_id)
-        ON DELETE RESTRICT,
+    CONSTRAINT attendance_session_validation_check
+        CHECK (
+            (status = 'validated' AND validated_at IS NOT NULL)
+            OR
+            (status <> 'validated' AND validated_at IS NULL)
+        ),
 
-    CONSTRAINT fee_schedule_id_school_unique
-        UNIQUE (id, school_id)
+    CONSTRAINT attendance_session_unique
+        UNIQUE (school_id, class_id, session_date, session_name),
+
+    CONSTRAINT attendance_session_id_school_unique
+        UNIQUE (id, school_id, class_id, academic_year_id)
 );
 
 -- ---------------------------------------------------------
--- 3. AIDES FINANCIERES, BOURSES ET REDUCTIONS
+-- 2. ENREGISTREMENT DES PRESENCES DES ELEVES
 -- ---------------------------------------------------------
 
-CREATE TABLE IF NOT EXISTS public.student_financial_aid (
+CREATE TABLE IF NOT EXISTS public.attendance_records (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    school_id UUID NOT NULL REFERENCES public.schools(id) ON DELETE RESTRICT,
-    student_id UUID NOT NULL,
-    academic_year_id UUID NOT NULL,
-    aid_type TEXT NOT NULL
-        CHECK (aid_type IN (
-            'discount',
-            'scholarship',
-            'exemption',
-            'other'
-        )),
-    calculation_type TEXT NOT NULL
-        CHECK (calculation_type IN ('fixed', 'percentage')),
-    amount NUMERIC(14,2) NOT NULL CHECK (amount >= 0),
-    currency CHAR(3) NOT NULL DEFAULT 'XAF'
-        CHECK (currency ~ '^[A-Z]{3}$'),
-    start_date DATE NOT NULL,
-    end_date DATE,
-    reason TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'pending'
-        CHECK (status IN ('pending', 'approved', 'rejected', 'cancelled')),
-    requested_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
-    approved_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
-    approved_at TIMESTAMPTZ,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 
-    CONSTRAINT financial_aid_student_fk
+    school_id UUID NOT NULL,
+    attendance_session_id UUID NOT NULL,
+
+    student_id UUID NOT NULL,
+    enrollment_id UUID NOT NULL,
+
+    class_id UUID NOT NULL,
+    academic_year_id UUID NOT NULL,
+
+    attendance_status TEXT NOT NULL
+        DEFAULT 'present'
+        CHECK (attendance_status IN (
+            'present',
+            'absent',
+            'late',
+            'excused',
+            'left_early'
+        )),
+
+    arrival_time TIME,
+    departure_time TIME,
+
+    lateness_minutes INTEGER NOT NULL DEFAULT 0
+        CHECK (lateness_minutes >= 0),
+
+    absence_reason TEXT,
+    justification_details TEXT,
+    justification_document_url TEXT,
+
+    is_justified BOOLEAN NOT NULL DEFAULT FALSE,
+
+    recorded_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
+
+    updated_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT attendance_record_session_fk
+        FOREIGN KEY (
+            attendance_session_id,
+            school_id,
+            class_id,
+            academic_year_id
+        )
+        REFERENCES public.attendance_sessions(
+            id,
+            school_id,
+            class_id,
+            academic_year_id
+        )
+        ON DELETE RESTRICT,
+
+    CONSTRAINT attendance_record_enrollment_fk
+        FOREIGN KEY (
+            enrollment_id,
+            school_id,
+            student_id,
+            class_id,
+            academic_year_id
+        )
+        REFERENCES public.enrollments(
+            id,
+            school_id,
+            student_id,
+            class_id,
+            academic_year_id
+        )
+        ON DELETE RESTRICT,
+
+    CONSTRAINT attendance_record_student_fk
         FOREIGN KEY (student_id, school_id)
         REFERENCES public.students(id, school_id)
         ON DELETE RESTRICT,
 
-    CONSTRAINT financial_aid_year_fk
-        FOREIGN KEY (academic_year_id, school_id)
-        REFERENCES public.academic_years(id, school_id)
-        ON DELETE RESTRICT,
-
-    CONSTRAINT financial_aid_dates_check
-        CHECK (end_date IS NULL OR end_date >= start_date),
-
-    CONSTRAINT financial_aid_amount_check
+    CONSTRAINT attendance_record_lateness_check
         CHECK (
-            calculation_type <> 'percentage'
-            OR amount <= 100
-        ),
-
-    CONSTRAINT financial_aid_approval_check
-        CHECK (
-            (status = 'approved' AND approved_at IS NOT NULL)
+            (attendance_status = 'late' AND lateness_minutes > 0)
             OR
-            (status <> 'approved' AND approved_at IS NULL)
+            (attendance_status <> 'late' AND lateness_minutes = 0)
         ),
 
-    CONSTRAINT financial_aid_id_school_unique
+    CONSTRAINT attendance_record_justification_check
+        CHECK (
+            is_justified = FALSE
+            OR attendance_status IN ('absent', 'late', 'left_early')
+        ),
+
+    CONSTRAINT attendance_record_unique
+        UNIQUE (attendance_session_id, enrollment_id),
+
+    CONSTRAINT attendance_record_id_school_unique
         UNIQUE (id, school_id)
 );
 
 -- ---------------------------------------------------------
--- 4. FACTURES
+-- 3. HISTORIQUE DES MODIFICATIONS DE PRESENCE
 -- ---------------------------------------------------------
 
-CREATE TABLE IF NOT EXISTS public.invoices (
+CREATE TABLE IF NOT EXISTS public.attendance_record_history (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    school_id UUID NOT NULL REFERENCES public.schools(id) ON DELETE RESTRICT,
-    enrollment_id UUID NOT NULL,
+
+    school_id UUID NOT NULL,
+    attendance_record_id UUID NOT NULL,
+
+    old_status TEXT,
+    new_status TEXT NOT NULL,
+
+    old_lateness_minutes INTEGER,
+    new_lateness_minutes INTEGER,
+
+    change_reason TEXT NOT NULL,
+
+    changed_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
+
+    changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT attendance_history_record_fk
+        FOREIGN KEY (attendance_record_id, school_id)
+        REFERENCES public.attendance_records(id, school_id)
+        ON DELETE RESTRICT
+);
+
+-- ---------------------------------------------------------
+-- 4. INCIDENTS DISCIPLINAIRES
+-- ---------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS public.discipline_incidents (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+
+    school_id UUID NOT NULL
+        REFERENCES public.schools(id) ON DELETE RESTRICT,
+
     student_id UUID NOT NULL,
+    enrollment_id UUID NOT NULL,
     academic_year_id UUID NOT NULL,
-    invoice_number TEXT NOT NULL,
-    issue_date DATE NOT NULL DEFAULT CURRENT_DATE,
-    due_date DATE,
-    subtotal NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK (subtotal >= 0),
-    discount_amount NUMERIC(14,2) NOT NULL DEFAULT 0
-        CHECK (discount_amount >= 0),
-    tax_amount NUMERIC(14,2) NOT NULL DEFAULT 0
-        CHECK (tax_amount >= 0),
-    total_amount NUMERIC(14,2) NOT NULL CHECK (total_amount >= 0),
-    currency CHAR(3) NOT NULL DEFAULT 'XAF'
-        CHECK (currency ~ '^[A-Z]{3}$'),
-    status TEXT NOT NULL DEFAULT 'draft'
+
+    incident_date TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    incident_type TEXT NOT NULL
+        CHECK (incident_type IN (
+            'misconduct',
+            'violence',
+            'bullying',
+            'disrespect',
+            'cheating',
+            'property_damage',
+            'unauthorized_absence',
+            'repeated_lateness',
+            'other'
+        )),
+
+    severity TEXT NOT NULL DEFAULT 'minor'
+        CHECK (severity IN (
+            'minor',
+            'moderate',
+            'serious',
+            'critical'
+        )),
+
+    title TEXT NOT NULL,
+    description TEXT NOT NULL,
+
+    location TEXT,
+
+    reported_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
+
+    witnesses TEXT,
+
+    status TEXT NOT NULL DEFAULT 'reported'
         CHECK (status IN (
-            'draft',
-            'issued',
-            'partially_paid',
-            'paid',
-            'overdue',
+            'reported',
+            'under_review',
+            'resolved',
+            'closed',
+            'dismissed'
+        )),
+
+    resolution_notes TEXT,
+
+    resolved_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
+    resolved_at TIMESTAMPTZ,
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT discipline_incident_student_fk
+        FOREIGN KEY (student_id, school_id)
+        REFERENCES public.students(id, school_id)
+        ON DELETE RESTRICT,
+
+    CONSTRAINT discipline_incident_enrollment_fk
+        FOREIGN KEY (
+            enrollment_id,
+            school_id,
+            student_id,
+            academic_year_id
+        )
+        REFERENCES public.enrollments(
+            id,
+            school_id,
+            student_id,
+            academic_year_id
+        )
+        ON DELETE RESTRICT,
+
+    CONSTRAINT discipline_incident_resolution_check
+        CHECK (
+            (status IN ('resolved', 'closed', 'dismissed')
+                AND resolved_at IS NOT NULL)
+            OR
+            (status NOT IN ('resolved', 'closed', 'dismissed')
+                AND resolved_at IS NULL)
+        ),
+
+    CONSTRAINT discipline_incident_id_school_unique
+        UNIQUE (id, school_id)
+);
+
+-- ---------------------------------------------------------
+-- 5. SANCTIONS ET MESURES EDUCATIVES
+-- ---------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS public.discipline_actions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+
+    school_id UUID NOT NULL,
+    incident_id UUID NOT NULL,
+
+    student_id UUID NOT NULL,
+    enrollment_id UUID NOT NULL,
+
+    action_type TEXT NOT NULL
+        CHECK (action_type IN (
+            'warning',
+            'reprimand',
+            'detention',
+            'parent_meeting',
+            'temporary_suspension',
+            'restitution',
+            'counseling',
+            'community_service',
+            'encouragement',
+            'other'
+        )),
+
+    description TEXT NOT NULL,
+
+    start_date DATE,
+    end_date DATE,
+
+    status TEXT NOT NULL DEFAULT 'planned'
+        CHECK (status IN (
+            'planned',
+            'in_progress',
+            'completed',
             'cancelled'
         )),
-    notes TEXT,
-    created_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
-    issued_at TIMESTAMPTZ,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 
-    CONSTRAINT invoice_enrollment_fk
-        FOREIGN KEY (enrollment_id, school_id, student_id)
-        REFERENCES public.enrollments(id, school_id, student_id)
+    assigned_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
+
+    completed_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
+    completed_at TIMESTAMPTZ,
+
+    parent_notified BOOLEAN NOT NULL DEFAULT FALSE,
+    parent_notified_at TIMESTAMPTZ,
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT discipline_action_incident_fk
+        FOREIGN KEY (incident_id, school_id)
+        REFERENCES public.discipline_incidents(id, school_id)
         ON DELETE RESTRICT,
 
-    CONSTRAINT invoice_year_fk
-        FOREIGN KEY (academic_year_id, school_id)
-        REFERENCES public.academic_years(id, school_id)
-        ON DELETE RESTRICT,
-
-    CONSTRAINT invoice_number_unique
-        UNIQUE (school_id, invoice_number),
-
-    CONSTRAINT invoice_total_check
-        CHECK (
-            total_amount = subtotal - discount_amount + tax_amount
-            AND discount_amount <= subtotal
-        ),
-
-    CONSTRAINT invoice_due_date_check
-        CHECK (due_date IS NULL OR due_date >= issue_date),
-
-    CONSTRAINT invoice_id_school_student_unique
-        UNIQUE (id, school_id, student_id),
-
-    CONSTRAINT invoice_id_school_unique
-        UNIQUE (id, school_id)
-);
-
--- ---------------------------------------------------------
--- 5. LIGNES DE FACTURE
--- ---------------------------------------------------------
-
-CREATE TABLE IF NOT EXISTS public.invoice_items (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    school_id UUID NOT NULL REFERENCES public.schools(id) ON DELETE RESTRICT,
-    invoice_id UUID NOT NULL,
-    fee_type_id UUID,
-    description TEXT NOT NULL,
-    quantity NUMERIC(12,2) NOT NULL DEFAULT 1 CHECK (quantity > 0),
-    unit_price NUMERIC(14,2) NOT NULL CHECK (unit_price >= 0),
-    discount_amount NUMERIC(14,2) NOT NULL DEFAULT 0
-        CHECK (discount_amount >= 0),
-    line_total NUMERIC(14,2) NOT NULL CHECK (line_total >= 0),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-
-    CONSTRAINT invoice_item_invoice_fk
-        FOREIGN KEY (invoice_id, school_id)
-        REFERENCES public.invoices(id, school_id)
-        ON DELETE RESTRICT,
-
-    CONSTRAINT invoice_item_fee_type_fk
-        FOREIGN KEY (fee_type_id, school_id)
-        REFERENCES public.fee_types(id, school_id)
-        ON DELETE RESTRICT,
-
-    CONSTRAINT invoice_item_calculation_check
-        CHECK (
-            line_total = quantity * unit_price - discount_amount
-            AND discount_amount <= quantity * unit_price
-        )
-);
-
--- ---------------------------------------------------------
--- 6. PAIEMENTS
--- ---------------------------------------------------------
-
-CREATE TABLE IF NOT EXISTS public.payments (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    school_id UUID NOT NULL REFERENCES public.schools(id) ON DELETE RESTRICT,
-    student_id UUID NOT NULL,
-    enrollment_id UUID,
-    payment_number TEXT NOT NULL,
-    payment_date TIMESTAMPTZ NOT NULL DEFAULT now(),
-    amount NUMERIC(14,2) NOT NULL CHECK (amount > 0),
-    currency CHAR(3) NOT NULL DEFAULT 'XAF'
-        CHECK (currency ~ '^[A-Z]{3}$'),
-    payment_method TEXT NOT NULL
-        CHECK (payment_method IN (
-            'cash',
-            'bank_transfer',
-            'mobile_money',
-            'card',
-            'cheque',
-            'other'
-        )),
-    transaction_reference TEXT,
-    payer_name TEXT,
-    payer_phone TEXT,
-    status TEXT NOT NULL DEFAULT 'pending'
-        CHECK (status IN (
-            'pending',
-            'confirmed',
-            'failed',
-            'cancelled',
-            'partially_refunded',
-            'refunded'
-        )),
-    notes TEXT,
-    received_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
-    confirmed_at TIMESTAMPTZ,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-
-    CONSTRAINT payment_student_fk
+    CONSTRAINT discipline_action_student_fk
         FOREIGN KEY (student_id, school_id)
         REFERENCES public.students(id, school_id)
         ON DELETE RESTRICT,
 
-    CONSTRAINT payment_enrollment_fk
-        FOREIGN KEY (enrollment_id, school_id, student_id)
-        REFERENCES public.enrollments(id, school_id, student_id)
+    CONSTRAINT discipline_action_enrollment_fk
+        FOREIGN KEY (
+            enrollment_id,
+            school_id,
+            student_id
+        )
+        REFERENCES public.enrollments(
+            id,
+            school_id,
+            student_id
+        )
         ON DELETE RESTRICT,
 
-    CONSTRAINT payment_number_unique
-        UNIQUE (school_id, payment_number),
-
-    CONSTRAINT payment_confirmation_check
+    CONSTRAINT discipline_action_dates_check
         CHECK (
-            (status IN ('confirmed', 'partially_refunded', 'refunded')
-                AND confirmed_at IS NOT NULL)
-            OR
-            (status IN ('pending', 'failed', 'cancelled')
-                AND confirmed_at IS NULL)
+            start_date IS NULL
+            OR end_date IS NULL
+            OR end_date >= start_date
         ),
 
-    CONSTRAINT payment_id_school_student_unique
-        UNIQUE (id, school_id, student_id),
+    CONSTRAINT discipline_action_completion_check
+        CHECK (
+            (status = 'completed' AND completed_at IS NOT NULL)
+            OR
+            (status <> 'completed' AND completed_at IS NULL)
+        ),
 
-    CONSTRAINT payment_id_school_unique
+    CONSTRAINT discipline_action_id_school_unique
         UNIQUE (id, school_id)
 );
 
 -- ---------------------------------------------------------
--- 7. REPARTITION DES PAIEMENTS ENTRE LES FACTURES
+-- 6. COMMUNICATION AVEC LES PARENTS
 -- ---------------------------------------------------------
 
-CREATE TABLE IF NOT EXISTS public.payment_allocations (
+CREATE TABLE IF NOT EXISTS public.parent_school_contacts (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    school_id UUID NOT NULL REFERENCES public.schools(id) ON DELETE RESTRICT,
-    payment_id UUID NOT NULL,
-    invoice_id UUID NOT NULL,
+
+    school_id UUID NOT NULL,
+
     student_id UUID NOT NULL,
-    amount NUMERIC(14,2) NOT NULL CHECK (amount > 0),
-    allocated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    allocated_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
+    enrollment_id UUID NOT NULL,
 
-    CONSTRAINT allocation_payment_fk
-        FOREIGN KEY (payment_id, school_id, student_id)
-        REFERENCES public.payments(id, school_id, student_id)
+    incident_id UUID,
+
+    contact_type TEXT NOT NULL
+        CHECK (contact_type IN (
+            'absence_notification',
+            'lateness_notification',
+            'discipline_notification',
+            'meeting_request',
+            'meeting_summary',
+            'general_information',
+            'other'
+        )),
+
+    contact_method TEXT NOT NULL
+        CHECK (contact_method IN (
+            'phone',
+            'sms',
+            'email',
+            'whatsapp',
+            'in_person',
+            'letter',
+            'other'
+        )),
+
+    contact_date TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    contact_person_name TEXT,
+    contact_person_phone TEXT,
+
+    subject TEXT NOT NULL,
+    message TEXT,
+
+    outcome TEXT,
+
+    status TEXT NOT NULL DEFAULT 'completed'
+        CHECK (status IN (
+            'planned',
+            'completed',
+            'no_answer',
+            'cancelled'
+        )),
+
+    recorded_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT parent_contact_student_fk
+        FOREIGN KEY (student_id, school_id)
+        REFERENCES public.students(id, school_id)
         ON DELETE RESTRICT,
 
-    CONSTRAINT allocation_invoice_fk
-        FOREIGN KEY (invoice_id, school_id, student_id)
-        REFERENCES public.invoices(id, school_id, student_id)
+    CONSTRAINT parent_contact_enrollment_fk
+        FOREIGN KEY (
+            enrollment_id,
+            school_id,
+            student_id
+        )
+        REFERENCES public.enrollments(
+            id,
+            school_id,
+            student_id
+        )
         ON DELETE RESTRICT,
 
-    CONSTRAINT allocation_payment_invoice_unique
-        UNIQUE (payment_id, invoice_id)
+    CONSTRAINT parent_contact_incident_fk
+        FOREIGN KEY (incident_id, school_id)
+        REFERENCES public.discipline_incidents(id, school_id)
+        ON DELETE RESTRICT
 );
 
 -- ---------------------------------------------------------
--- 8. CONTROLE DES MONTANTS ALLOUES
+-- 7. INDEX DE RECHERCHE ET DE STATISTIQUES
 -- ---------------------------------------------------------
 
-CREATE OR REPLACE FUNCTION public.check_payment_allocation()
-RETURNS TRIGGER
-LANGUAGE plpgsql
-SET search_path = ''
-AS $$
-DECLARE
-    v_payment_amount NUMERIC(14,2);
-    v_payment_status TEXT;
-    v_invoice_total NUMERIC(14,2);
-    v_invoice_status TEXT;
-    v_allocated_payment NUMERIC(14,2);
-    v_allocated_invoice NUMERIC(14,2);
-BEGIN
-    -- Verrouillage du paiement et de la facture
-    PERFORM pg_catalog.pg_advisory_xact_lock(
-        pg_catalog.hashtextextended(NEW.payment_id::TEXT, 701)
-    );
+CREATE INDEX IF NOT EXISTS idx_attendance_sessions_class_date
+ON public.attendance_sessions(
+    school_id,
+    class_id,
+    session_date DESC
+);
 
-    PERFORM pg_catalog.pg_advisory_xact_lock(
-        pg_catalog.hashtextextended(NEW.invoice_id::TEXT, 702)
-    );
+CREATE INDEX IF NOT EXISTS idx_attendance_sessions_status
+ON public.attendance_sessions(school_id, status);
 
-    SELECT amount, status
-    INTO v_payment_amount, v_payment_status
-    FROM public.payments
-    WHERE id = NEW.payment_id
-      AND school_id = NEW.school_id
-      AND student_id = NEW.student_id
-    FOR UPDATE;
+CREATE INDEX IF NOT EXISTS idx_attendance_records_student
+ON public.attendance_records(
+    school_id,
+    student_id,
+    created_at DESC
+);
 
-    SELECT total_amount, status
-    INTO v_invoice_total, v_invoice_status
-    FROM public.invoices
-    WHERE id = NEW.invoice_id
-      AND school_id = NEW.school_id
-      AND student_id = NEW.student_id
-    FOR UPDATE;
+CREATE INDEX IF NOT EXISTS idx_attendance_records_status
+ON public.attendance_records(
+    school_id,
+    attendance_status
+);
 
-    IF v_payment_status <> 'confirmed'
-       AND v_payment_status <> 'partially_refunded'
-       AND v_payment_status <> 'refunded' THEN
-        RAISE EXCEPTION 'Le paiement doit être confirmé avant allocation.';
-    END IF;
+CREATE INDEX IF NOT EXISTS idx_attendance_records_enrollment
+ON public.attendance_records(
+    school_id,
+    enrollment_id
+);
 
-    IF v_invoice_status IN ('draft', 'cancelled') THEN
-        RAISE EXCEPTION 'Cette facture ne peut pas recevoir de paiement.';
-    END IF;
+CREATE INDEX IF NOT EXISTS idx_attendance_history_record
+ON public.attendance_record_history(
+    school_id,
+    attendance_record_id,
+    changed_at DESC
+);
 
-    SELECT COALESCE(SUM(amount), 0)
-    INTO v_allocated_payment
-    FROM public.payment_allocations
-    WHERE payment_id = NEW.payment_id
-      AND id <> NEW.id;
+CREATE INDEX IF NOT EXISTS idx_discipline_incidents_student
+ON public.discipline_incidents(
+    school_id,
+    student_id,
+    incident_date DESC
+);
 
-    SELECT COALESCE(SUM(amount), 0)
-    INTO v_allocated_invoice
-    FROM public.payment_allocations
-    WHERE invoice_id = NEW.invoice_id
-      AND id <> NEW.id;
+CREATE INDEX IF NOT EXISTS idx_discipline_incidents_status
+ON public.discipline_incidents(school_id, status);
 
-    IF v_allocated_payment + NEW.amount > v_payment_amount THEN
-        RAISE EXCEPTION 'Le montant alloué dépasse le paiement.';
-    END IF;
+CREATE INDEX IF NOT EXISTS idx_discipline_incidents_severity
+ON public.discipline_incidents(school_id, severity);
 
-    IF v_allocated_invoice + NEW.amount > v_invoice_total THEN
-        RAISE EXCEPTION 'Le montant alloué dépasse le total de la facture.';
-    END IF;
+CREATE INDEX IF NOT EXISTS idx_discipline_actions_incident
+ON public.discipline_actions(school_id, incident_id);
 
-    RETURN NEW;
-END;
-$$;
+CREATE INDEX IF NOT EXISTS idx_discipline_actions_student
+ON public.discipline_actions(school_id, student_id);
 
-DROP TRIGGER IF EXISTS trg_check_payment_allocation
-ON public.payment_allocations;
+CREATE INDEX IF NOT EXISTS idx_parent_contacts_student
+ON public.parent_school_contacts(
+    school_id,
+    student_id,
+    contact_date DESC
+);
 
-CREATE TRIGGER trg_check_payment_allocation
-BEFORE INSERT OR UPDATE ON public.payment_allocations
+-- ---------------------------------------------------------
+-- 8. MISE A JOUR AUTOMATIQUE DES DATES
+-- La fonction set_updated_at() est creee en 001.
+-- ---------------------------------------------------------
+
+DROP TRIGGER IF EXISTS trg_attendance_sessions_updated_at
+ON public.attendance_sessions;
+
+CREATE TRIGGER trg_attendance_sessions_updated_at
+BEFORE UPDATE ON public.attendance_sessions
 FOR EACH ROW
-EXECUTE FUNCTION public.check_payment_allocation();
+EXECUTE FUNCTION public.set_updated_at();
 
--- ---------------------------------------------------------
--- 9. CONTROLE DES MODIFICATIONS DE MONTANTS
--- ---------------------------------------------------------
+DROP TRIGGER IF EXISTS trg_attendance_records_updated_at
+ON public.attendance_records;
 
-CREATE OR REPLACE FUNCTION public.check_financial_amount_change()
-RETURNS TRIGGER
-LANGUAGE plpgsql
-SET search_path = ''
-AS $$
-DECLARE
-    v_allocated NUMERIC(14,2);
-BEGIN
-    IF TG_TABLE_NAME = 'payments' THEN
-        IF NEW.amount < OLD.amount THEN
-            SELECT COALESCE(SUM(amount), 0)
-            INTO v_allocated
-            FROM public.payment_allocations
-            WHERE payment_id = OLD.id;
-
-            IF v_allocated > NEW.amount THEN
-                RAISE EXCEPTION
-                    'Impossible de réduire ce paiement sous le montant déjà alloué.';
-            END IF;
-        END IF;
-
-    ELSIF TG_TABLE_NAME = 'invoices' THEN
-        IF NEW.total_amount < OLD.total_amount THEN
-            SELECT COALESCE(SUM(amount), 0)
-            INTO v_allocated
-            FROM public.payment_allocations
-            WHERE invoice_id = OLD.id;
-
-            IF v_allocated > NEW.total_amount THEN
-                RAISE EXCEPTION
-                    'Impossible de réduire cette facture sous les paiements alloués.';
-            END IF;
-        END IF;
-    END IF;
-
-    RETURN NEW;
-END;
-$$;
-
-DROP TRIGGER IF EXISTS trg_check_payment_amount_change
-ON public.payments;
-
-CREATE TRIGGER trg_check_payment_amount_change
-BEFORE UPDATE OF amount ON public.payments
+CREATE TRIGGER trg_attendance_records_updated_at
+BEFORE UPDATE ON public.attendance_records
 FOR EACH ROW
-EXECUTE FUNCTION public.check_financial_amount_change();
+EXECUTE FUNCTION public.set_updated_at();
 
-DROP TRIGGER IF EXISTS trg_check_invoice_amount_change
-ON public.invoices;
+DROP TRIGGER IF EXISTS trg_discipline_incidents_updated_at
+ON public.discipline_incidents;
 
-CREATE TRIGGER trg_check_invoice_amount_change
-BEFORE UPDATE OF total_amount ON public.invoices
+CREATE TRIGGER trg_discipline_incidents_updated_at
+BEFORE UPDATE ON public.discipline_incidents
 FOR EACH ROW
-EXECUTE FUNCTION public.check_financial_amount_change();
+EXECUTE FUNCTION public.set_updated_at();
 
--- ---------------------------------------------------------
--- 10. RECUS DE PAIEMENT
--- ---------------------------------------------------------
+DROP TRIGGER IF EXISTS trg_discipline_actions_updated_at
+ON public.discipline_actions;
 
-CREATE TABLE IF NOT EXISTS public.payment_receipts (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    school_id UUID NOT NULL REFERENCES public.schools(id) ON DELETE RESTRICT,
-    payment_id UUID NOT NULL,
-    receipt_number TEXT NOT NULL,
-    issued_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    issued_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
-    document_url TEXT,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+CREATE TRIGGER trg_discipline_actions_updated_at
+BEFORE UPDATE ON public.discipline_actions
+FOR EACH ROW
+EXECUTE FUNCTION public.set_updated_at();
 
-    CONSTRAINT receipt_payment_fk
-        FOREIGN KEY (payment_id, school_id)
-        REFERENCES public.payments(id, school_id)
-        ON DELETE RESTRICT,
-
-    CONSTRAINT receipt_payment_unique UNIQUE (payment_id),
-    CONSTRAINT receipt_number_unique UNIQUE (school_id, receipt_number)
-);
-
--- ---------------------------------------------------------
--- 11. CATEGORIES DE DEPENSES
--- ---------------------------------------------------------
-
-CREATE TABLE IF NOT EXISTS public.expense_categories (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    school_id UUID NOT NULL REFERENCES public.schools(id) ON DELETE RESTRICT,
-    name TEXT NOT NULL,
-    description TEXT,
-    is_active BOOLEAN NOT NULL DEFAULT TRUE,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-
-    CONSTRAINT expense_category_name_unique
-        UNIQUE (school_id, name),
-
-    CONSTRAINT expense_category_id_school_unique
-        UNIQUE (id, school_id)
-);
-
--- ---------------------------------------------------------
--- 12. DEPENSES
--- ---------------------------------------------------------
-
-CREATE TABLE IF NOT EXISTS public.expenses (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    school_id UUID NOT NULL REFERENCES public.schools(id) ON DELETE RESTRICT,
-    category_id UUID,
-    expense_number TEXT NOT NULL,
-    expense_date DATE NOT NULL DEFAULT CURRENT_DATE,
-    description TEXT NOT NULL,
-    supplier_name TEXT,
-    amount NUMERIC(14,2) NOT NULL CHECK (amount > 0),
-    currency CHAR(3) NOT NULL DEFAULT 'XAF'
-        CHECK (currency ~ '^[A-Z]{3}$'),
-    payment_method TEXT
-        CHECK (
-            payment_method IS NULL
-            OR payment_method IN (
-                'cash',
-                'bank_transfer',
-                'mobile_money',
-                'card',
-                'cheque',
-                'other'
-            )
-        ),
-    status TEXT NOT NULL DEFAULT 'pending'
-        CHECK (status IN ('pending', 'approved', 'paid', 'rejected', 'cancelled')),
-    receipt_url TEXT,
-    requested_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
-    approved_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
-    approved_at TIMESTAMPTZ,
-    paid_at TIMESTAMPTZ,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-
-    CONSTRAINT expense_category_fk
-        FOREIGN KEY (category_id, school_id)
-        REFERENCES public.expense_categories(id, school_id)
-        ON DELETE RESTRICT,
-
-    CONSTRAINT expense_number_unique
-        UNIQUE (school_id, expense_number),
-
-    CONSTRAINT expense_approval_check
-        CHECK (
-            (status IN ('approved', 'paid') AND approved_at IS NOT NULL)
-            OR
-            (status NOT IN ('approved', 'paid') AND approved_at IS NULL)
-        ),
-
-    CONSTRAINT expense_payment_date_check
-        CHECK (
-            (status = 'paid' AND paid_at IS NOT NULL)
-            OR
-            (status <> 'paid' AND paid_at IS NULL)
-        ),
-
-    CONSTRAINT expense_id_school_unique UNIQUE (id, school_id)
-);
-
--- ---------------------------------------------------------
--- 13. SESSIONS DE CAISSE
--- ---------------------------------------------------------
-
-CREATE TABLE IF NOT EXISTS public.cash_sessions (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    school_id UUID NOT NULL REFERENCES public.schools(id) ON DELETE RESTRICT,
-    opened_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
-    closed_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
-    opened_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    closed_at TIMESTAMPTZ,
-    opening_balance NUMERIC(14,2) NOT NULL DEFAULT 0
-        CHECK (opening_balance >= 0),
-    closing_balance NUMERIC(14,2)
-        CHECK (closing_balance >= 0),
-    expected_balance NUMERIC(14,2)
-        CHECK (expected_balance >= 0),
-    currency CHAR(3) NOT NULL D
+COMMIT;
