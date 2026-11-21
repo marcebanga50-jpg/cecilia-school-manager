@@ -1,3 +1,4 @@
+
 name: cecilia_school_manager
 description: Multi-school management platform for Cameroon and Africa.
 publish_to: 'none'
@@ -9,8 +10,17 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  material_ui: ^1.11.1
+
   cupertino_icons: ^1.0.8
+
+  # Base de données locale SQLite pour Android
+  sqflite: ^2.4.2
+
+  # Support SQLite pour ordinateur
+  sqflite_common_ffi: ^2.3.6
+
+  # Gestion des chemins de fichiers
+  path: ^1.9.1
 
 dev_dependencies:
   flutter_test:
