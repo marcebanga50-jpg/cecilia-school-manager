@@ -2,65 +2,40 @@
 BEGIN;
 
 -- =========================================================
--- 008_SYNC_DEVICES
--- Appareils, opérations hors ligne, synchronisation et conflits
+-- CECILIA SCHOOL MANAGER
+-- MIGRATION 008 : OFFLINE SYNC AND DEVICES
 -- =========================================================
 
 -- ---------------------------------------------------------
--- 1. LIEN UNIQUE ENTRE ADHESION ET UTILISATEUR
--- ---------------------------------------------------------
-
--- Permet de vérifier qu'un appareil appartient bien
--- à un utilisateur membre de la même école.
-
-DO $$
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1
-        FROM pg_constraint
-        WHERE conrelid = 'public.school_memberships'::regclass
-          AND conname = 'school_membership_id_school_user_unique'
-    ) THEN
-        ALTER TABLE public.school_memberships
-        ADD CONSTRAINT school_membership_id_school_user_unique
-        UNIQUE (id, school_id, user_id);
-    END IF;
-END;
-$$;
-
--- ---------------------------------------------------------
--- 2. APPAREILS ENREGISTRES
+-- 1. APPAREILS ENREGISTRES
 -- ---------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS public.sync_devices (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    school_id UUID NOT NULL
-        REFERENCES public.schools(id) ON DELETE RESTRICT,
-    user_id UUID NOT NULL
-        REFERENCES public.users(id) ON DELETE RESTRICT,
+
+    school_id UUID NOT NULL,
+    user_id UUID NOT NULL,
     membership_id UUID NOT NULL,
-    device_uuid TEXT NOT NULL,
-    device_name TEXT,
-    platform TEXT NOT NULL
-        CHECK (platform IN (
-            'android',
-            'ios',
-            'windows',
-            'macos',
-            'linux',
-            'web',
-            'other'
-        )),
-    app_version TEXT,
-    os_version TEXT,
-    status TEXT NOT NULL DEFAULT 'active'
+
+    device_uuid VARCHAR(150) NOT NULL,
+    device_name VARCHAR(150),
+    platform VARCHAR(30) NOT NULL
+        CHECK (platform IN ('android', 'ios', 'windows', 'macos', 'linux', 'web', 'other')),
+
+    app_version VARCHAR(50),
+    os_version VARCHAR(100),
+
+    status VARCHAR(20) NOT NULL DEFAULT 'active'
         CHECK (status IN ('active', 'blocked', 'revoked')),
+
     last_seen_at TIMESTAMPTZ,
     last_sync_at TIMESTAMPTZ,
-    registered_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+
+    registered_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     revoked_at TIMESTAMPTZ,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 
     CONSTRAINT sync_device_membership_fk
         FOREIGN KEY (membership_id, school_id, user_id)
@@ -82,31 +57,33 @@ CREATE TABLE IF NOT EXISTS public.sync_devices (
 );
 
 -- ---------------------------------------------------------
--- 3. OPERATIONS DE SYNCHRONISATION
+-- 2. OPERATIONS DE SYNCHRONISATION
+-- Chaque operation possede un identifiant unique.
 -- ---------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS public.sync_operations (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    school_id UUID NOT NULL
-        REFERENCES public.schools(id) ON DELETE RESTRICT,
+
+    school_id UUID NOT NULL,
     device_id UUID NOT NULL,
-    user_id UUID NOT NULL
-        REFERENCES public.users(id) ON DELETE RESTRICT,
+    user_id UUID NOT NULL,
+
     operation_uuid UUID NOT NULL,
-    entity_name TEXT NOT NULL,
+
+    entity_type VARCHAR(100) NOT NULL,
     entity_id UUID,
-    operation_type TEXT NOT NULL
-        CHECK (operation_type IN (
-            'insert',
-            'update',
-            'delete'
-        )),
+
+    operation_type VARCHAR(20) NOT NULL
+        CHECK (operation_type IN ('insert', 'update', 'delete')),
+
     payload JSONB NOT NULL DEFAULT '{}'::JSONB,
-    base_version BIGINT,
-    client_timestamp TIMESTAMPTZ,
-    received_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    processed_at TIMESTAMPTZ,
-    status TEXT NOT NULL DEFAULT 'pending'
+
+    client_version BIGINT NOT NULL DEFAULT 1
+        CHECK (client_version > 0),
+
+    server_version BIGINT,
+
+    status VARCHAR(20) NOT NULL DEFAULT 'pending'
         CHECK (status IN (
             'pending',
             'processing',
@@ -115,95 +92,84 @@ CREATE TABLE IF NOT EXISTS public.sync_operations (
             'rejected',
             'failed'
         )),
-    error_code TEXT,
+
     error_message TEXT,
-    retry_count INTEGER NOT NULL DEFAULT 0
-        CHECK (retry_count >= 0),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    processed_at TIMESTAMPTZ,
 
     CONSTRAINT sync_operation_device_fk
         FOREIGN KEY (device_id, school_id)
         REFERENCES public.sync_devices(id, school_id)
         ON DELETE RESTRICT,
 
-    CONSTRAINT sync_operation_uuid_unique
+    CONSTRAINT sync_operation_idempotency_unique
         UNIQUE (school_id, operation_uuid),
 
     CONSTRAINT sync_operation_id_school_unique
-        UNIQUE (id, school_id),
-
-    CONSTRAINT sync_operation_processing_check
-        CHECK (
-            (status IN ('applied', 'conflict', 'rejected', 'failed')
-                AND processed_at IS NOT NULL)
-            OR
-            (status IN ('pending', 'processing')
-                AND processed_at IS NULL)
-        )
+        UNIQUE (id, school_id)
 );
 
 -- ---------------------------------------------------------
--- 4. CURSEURS DE SYNCHRONISATION
+-- 3. CURSEURS DE SYNCHRONISATION
 -- ---------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS public.sync_cursors (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    school_id UUID NOT NULL
-        REFERENCES public.schools(id) ON DELETE RESTRICT,
+
+    school_id UUID NOT NULL,
     device_id UUID NOT NULL,
-    entity_name TEXT NOT NULL,
-    last_server_version BIGINT NOT NULL DEFAULT 0
-        CHECK (last_server_version >= 0),
-    last_sync_at TIMESTAMPTZ,
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+
+    entity_type VARCHAR(100) NOT NULL,
+
+    last_server_version BIGINT NOT NULL DEFAULT 0,
+    last_synced_at TIMESTAMPTZ,
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 
     CONSTRAINT sync_cursor_device_fk
         FOREIGN KEY (device_id, school_id)
         REFERENCES public.sync_devices(id, school_id)
         ON DELETE RESTRICT,
 
-    CONSTRAINT sync_cursor_device_entity_unique
-        UNIQUE (device_id, entity_name)
+    CONSTRAINT sync_cursor_unique
+        UNIQUE (device_id, entity_type)
 );
 
 -- ---------------------------------------------------------
--- 5. CONFLITS DE SYNCHRONISATION
+-- 4. CONFLITS DE SYNCHRONISATION
 -- ---------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS public.sync_conflicts (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    school_id UUID NOT NULL
-        REFERENCES public.schools(id) ON DELETE RESTRICT,
+
+    school_id UUID NOT NULL,
     operation_id UUID NOT NULL,
-    entity_name TEXT NOT NULL,
+
+    entity_type VARCHAR(100) NOT NULL,
     entity_id UUID,
-    conflict_type TEXT NOT NULL
-        CHECK (conflict_type IN (
-            'version_mismatch',
-            'concurrent_update',
-            'deleted_on_server',
-            'deleted_on_device',
-            'permission_changed',
-            'validation_error',
-            'other'
-        )),
-    client_version BIGINT,
-    server_version BIGINT,
-    client_payload JSONB,
-    server_payload JSONB,
-    resolution_status TEXT NOT NULL DEFAULT 'pending'
+
+    local_payload JSONB NOT NULL,
+    server_payload JSONB NOT NULL,
+
+    conflict_reason TEXT NOT NULL,
+
+    resolution_status VARCHAR(20) NOT NULL DEFAULT 'open'
         CHECK (resolution_status IN (
-            'pending',
-            'resolved_client',
+            'open',
+            'resolved_local',
             'resolved_server',
             'resolved_manual',
             'rejected'
         )),
+
     resolution_payload JSONB,
+
     resolved_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
     resolved_at TIMESTAMPTZ,
-    resolution_notes TEXT,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 
     CONSTRAINT sync_conflict_operation_fk
         FOREIGN KEY (operation_id, school_id)
@@ -212,112 +178,111 @@ CREATE TABLE IF NOT EXISTS public.sync_conflicts (
 
     CONSTRAINT sync_conflict_resolution_check
         CHECK (
-            (resolution_status = 'pending' AND resolved_at IS NULL)
+            (
+                resolution_status = 'open'
+                AND resolved_at IS NULL
+            )
             OR
-            (resolution_status <> 'pending' AND resolved_at IS NOT NULL)
-        ),
-
-    CONSTRAINT sync_conflict_id_school_unique
-        UNIQUE (id, school_id)
+            (
+                resolution_status <> 'open'
+                AND resolved_at IS NOT NULL
+            )
+        )
 );
 
 -- ---------------------------------------------------------
--- 6. EVENEMENTS DE SYNCHRONISATION
+-- 5. HISTORIQUE DES SYNCHRONISATIONS
 -- ---------------------------------------------------------
 
-CREATE TABLE IF NOT EXISTS public.sync_events (
+CREATE TABLE IF NOT EXISTS public.sync_logs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    school_id UUID NOT NULL
-        REFERENCES public.schools(id) ON DELETE RESTRICT,
-    device_id UUID,
-    operation_id UUID,
-    event_type TEXT NOT NULL
-        CHECK (event_type IN (
-            'device_registered',
-            'sync_started',
-            'sync_completed',
-            'operation_received',
-            'operation_applied',
-            'operation_rejected',
-            'conflict_detected',
-            'conflict_resolved',
-            'device_blocked',
-            'device_revoked',
-            'error'
-        )),
-    event_details JSONB NOT NULL DEFAULT '{}'::JSONB,
-    occurred_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 
-    CONSTRAINT sync_event_device_fk
+    school_id UUID NOT NULL,
+    device_id UUID NOT NULL,
+
+    sync_direction VARCHAR(20) NOT NULL
+        CHECK (sync_direction IN ('upload', 'download', 'bidirectional')),
+
+    started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    completed_at TIMESTAMPTZ,
+
+    records_sent INTEGER NOT NULL DEFAULT 0,
+    records_received INTEGER NOT NULL DEFAULT 0,
+    records_failed INTEGER NOT NULL DEFAULT 0,
+
+    status VARCHAR(20) NOT NULL DEFAULT 'running'
+        CHECK (status IN ('running', 'completed', 'failed', 'partial')),
+
+    error_details TEXT,
+
+    CONSTRAINT sync_log_device_fk
         FOREIGN KEY (device_id, school_id)
         REFERENCES public.sync_devices(id, school_id)
         ON DELETE RESTRICT,
 
-    CONSTRAINT sync_event_operation_fk
-        FOREIGN KEY (operation_id, school_id)
-        REFERENCES public.sync_operations(id, school_id)
-        ON DELETE RESTRICT
+    CONSTRAINT sync_log_counts_check
+        CHECK (
+            records_sent >= 0
+            AND records_received >= 0
+            AND records_failed >= 0
+        )
 );
 
 -- ---------------------------------------------------------
--- 7. FICHIERS A SYNCHRONISER
+-- 6. FICHIERS A SYNCHRONISER
 -- ---------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS public.sync_files (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+
     school_id UUID NOT NULL
         REFERENCES public.schools(id) ON DELETE RESTRICT,
-    device_id UUID NOT NULL,
-    entity_name TEXT,
+
+    device_id UUID,
+
+    entity_type VARCHAR(100) NOT NULL,
     entity_id UUID,
-    file_name TEXT NOT NULL,
+
+    file_name VARCHAR(255) NOT NULL,
     storage_path TEXT NOT NULL,
-    mime_type TEXT,
-    file_size_bytes BIGINT NOT NULL
-        CHECK (file_size_bytes >= 0),
-    checksum_sha256 TEXT,
-    direction TEXT NOT NULL
-        CHECK (direction IN ('upload', 'download')),
-    status TEXT NOT NULL DEFAULT 'pending'
-        CHECK (status IN (
+
+    mime_type VARCHAR(150),
+    file_size BIGINT NOT NULL CHECK (file_size >= 0),
+
+    checksum_sha256 VARCHAR(64),
+
+    sync_status VARCHAR(20) NOT NULL DEFAULT 'pending'
+        CHECK (sync_status IN (
             'pending',
-            'transferring',
-            'completed',
-            'failed',
-            'cancelled'
+            'uploaded',
+            'downloaded',
+            'failed'
         )),
-    retry_count INTEGER NOT NULL DEFAULT 0
-        CHECK (retry_count >= 0),
-    error_message TEXT,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    completed_at TIMESTAMPTZ,
+
+    uploaded_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 
     CONSTRAINT sync_file_device_fk
         FOREIGN KEY (device_id, school_id)
         REFERENCES public.sync_devices(id, school_id)
-        ON DELETE RESTRICT,
-
-    CONSTRAINT sync_file_completion_check
-        CHECK (
-            (status = 'completed' AND completed_at IS NOT NULL)
-            OR
-            (status <> 'completed' AND completed_at IS NULL)
-        ),
-
-    CONSTRAINT sync_file_id_school_unique
-        UNIQUE (id, school_id)
+        ON DELETE RESTRICT
 );
 
 -- ---------------------------------------------------------
--- 8. CACHE DE LICENCE HORS LIGNE
+-- 7. CACHE DES LICENCES HORS LIGNE
+-- Ne jamais stocker une cle secrete en clair.
 -- ---------------------------------------------------------
 
-CREATE TABLE IF NOT EXISTS public.device_license_cache (
+CREATE TABLE IF NOT EXISTS public.offline_license_cache (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+
     school_id UUID NOT NULL
         REFERENCES public.schools(id) ON DELETE RESTRICT,
+
     device_id UUID NOT NULL,
-    edition_code TEXT NOT NULL
+
+    license_code_hash VARCHAR(255) NOT NULL,
+    edition_code VARCHAR(20) NOT NULL
         CHECK (edition_code IN (
             'MAT_FR',
             'MAT_EN',
@@ -326,103 +291,69 @@ CREATE TABLE IF NOT EXISTS public.device_license_cache (
             'SEC_FR',
             'SEC_EN'
         )),
-    signed_license_payload JSONB NOT NULL,
-    license_signature TEXT NOT NULL,
-    issued_at TIMESTAMPTZ NOT NULL,
-    expires_at TIMESTAMPTZ NOT NULL,
-    offline_valid_until TIMESTAMPTZ NOT NULL,
-    last_verified_at TIMESTAMPTZ,
-    status TEXT NOT NULL DEFAULT 'active'
-        CHECK (status IN ('active', 'expired', 'revoked')),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 
-    CONSTRAINT device_license_device_fk
+    license_status VARCHAR(20) NOT NULL DEFAULT 'active'
+        CHECK (license_status IN (
+            'active',
+            'expired',
+            'suspended',
+            'revoked'
+        )),
+
+    validated_at TIMESTAMPTZ NOT NULL,
+    offline_expires_at TIMESTAMPTZ NOT NULL,
+
+    signed_license_payload JSONB,
+    signature TEXT,
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT offline_license_device_fk
         FOREIGN KEY (device_id, school_id)
         REFERENCES public.sync_devices(id, school_id)
         ON DELETE RESTRICT,
 
-    CONSTRAINT device_license_dates_check
-        CHECK (
-            expires_at > issued_at
-            AND offline_valid_until >= issued_at
-        ),
-
-    CONSTRAINT device_license_id_school_unique
-        UNIQUE (id, school_id)
+    CONSTRAINT offline_license_device_unique
+        UNIQUE (school_id, device_id)
 );
 
 -- ---------------------------------------------------------
--- 9. CONTROLE DES OPERATIONS IDEMPOTENTES
+-- 8. INDEX DE PERFORMANCE
 -- ---------------------------------------------------------
 
-CREATE OR REPLACE FUNCTION public.prevent_sync_operation_identity_change()
-RETURNS TRIGGER
-LANGUAGE plpgsql
-SET search_path = ''
-AS $$
-BEGIN
-    IF NEW.school_id <> OLD.school_id
-       OR NEW.device_id <> OLD.device_id
-       OR NEW.user_id <> OLD.user_id
-       OR NEW.operation_uuid <> OLD.operation_uuid
-       OR NEW.entity_name <> OLD.entity_name
-       OR NEW.operation_type <> OLD.operation_type THEN
-        RAISE EXCEPTION
-            'L''identité d''une opération de synchronisation ne peut pas être modifiée.';
-    END IF;
+CREATE INDEX IF NOT EXISTS idx_sync_devices_user
+ON public.sync_devices(school_id, user_id);
 
-    RETURN NEW;
-END;
-$$;
+CREATE INDEX IF NOT EXISTS idx_sync_devices_status
+ON public.sync_devices(school_id, status);
 
-DROP TRIGGER IF EXISTS trg_sync_operation_identity
-ON public.sync_operations;
-
-CREATE TRIGGER trg_sync_operation_identity
-BEFORE UPDATE ON public.sync_operations
-FOR EACH ROW
-EXECUTE FUNCTION public.prevent_sync_operation_identity_change();
-
--- ---------------------------------------------------------
--- 10. INDEX
--- ---------------------------------------------------------
-
-CREATE INDEX IF NOT EXISTS idx_sync_devices_user_status
-    ON public.sync_devices(school_id, user_id, status);
-
-CREATE INDEX IF NOT EXISTS idx_sync_devices_last_seen
-    ON public.sync_devices(school_id, last_seen_at DESC);
-
-CREATE INDEX IF NOT EXISTS idx_sync_operations_pending
-    ON public.sync_operations(school_id, status, received_at)
-    WHERE status IN ('pending', 'processing');
-
-CREATE INDEX IF NOT EXISTS idx_sync_operations_entity
-    ON public.sync_operations(school_id, entity_name, entity_id);
+CREATE INDEX IF NOT EXISTS idx_sync_operations_status
+ON public.sync_operations(school_id, status, created_at);
 
 CREATE INDEX IF NOT EXISTS idx_sync_operations_device
-    ON public.sync_operations(school_id, device_id, created_at DESC);
+ON public.sync_operations(device_id, created_at);
+
+CREATE INDEX IF NOT EXISTS idx_sync_operations_entity
+ON public.sync_operations(school_id, entity_type, entity_id);
 
 CREATE INDEX IF NOT EXISTS idx_sync_cursors_device
-    ON public.sync_cursors(school_id, device_id);
+ON public.sync_cursors(device_id, entity_type);
 
-CREATE INDEX IF NOT EXISTS idx_sync_conflicts_pending
-    ON public.sync_conflicts(school_id, created_at DESC)
-    WHERE resolution_status = 'pending';
+CREATE INDEX IF NOT EXISTS idx_sync_conflicts_status
+ON public.sync_conflicts(school_id, resolution_status);
 
-CREATE INDEX IF NOT EXISTS idx_sync_events_school_date
-    ON public.sync_events(school_id, occurred_at DESC);
+CREATE INDEX IF NOT EXISTS idx_sync_logs_device
+ON public.sync_logs(device_id, started_at DESC);
 
-CREATE INDEX IF NOT EXISTS idx_sync_files_pending
-    ON public.sync_files(school_id, status, created_at)
-    WHERE status IN ('pending', 'transferring');
+CREATE INDEX IF NOT EXISTS idx_sync_files_entity
+ON public.sync_files(school_id, entity_type, entity_id);
 
-CREATE INDEX IF NOT EXISTS idx_device_license_expiry
-    ON public.device_license_cache(school_id, device_id, offline_valid_until);
+CREATE INDEX IF NOT EXISTS idx_offline_license_expiry
+ON public.offline_license_cache(school_id, offline_expires_at);
 
 -- ---------------------------------------------------------
--- 11. UPDATED_AT TRIGGERS
+-- 9. MISE A JOUR AUTOMATIQUE DES DATES
 -- ---------------------------------------------------------
 
 DROP TRIGGER IF EXISTS trg_sync_devices_updated_at
@@ -430,20 +361,23 @@ ON public.sync_devices;
 
 CREATE TRIGGER trg_sync_devices_updated_at
 BEFORE UPDATE ON public.sync_devices
-FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+FOR EACH ROW
+EXECUTE FUNCTION public.set_updated_at();
 
 DROP TRIGGER IF EXISTS trg_sync_cursors_updated_at
 ON public.sync_cursors;
 
 CREATE TRIGGER trg_sync_cursors_updated_at
 BEFORE UPDATE ON public.sync_cursors
-FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+FOR EACH ROW
+EXECUTE FUNCTION public.set_updated_at();
 
-DROP TRIGGER IF EXISTS trg_device_license_cache_updated_at
-ON public.device_license_cache;
+DROP TRIGGER IF EXISTS trg_offline_license_updated_at
+ON public.offline_license_cache;
 
-CREATE TRIGGER trg_device_license_cache_updated_at
-BEFORE UPDATE ON public.device_license_cache
-FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+CREATE TRIGGER trg_offline_license_updated_at
+BEFORE UPDATE ON public.offline_license_cache
+FOR EACH ROW
+EXECUTE FUNCTION public.set_updated_at();
 
 COMMIT;
