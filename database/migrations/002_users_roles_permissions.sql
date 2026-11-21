@@ -435,65 +435,51 @@ STABLE
 SECURITY DEFINER
 SET search_path = ''
 AS $$
-    SELECT
-        auth.uid() IS NOT NULL
-
-        AND EXISTS (
+    SELECT auth.uid() IS NOT NULL
+       AND EXISTS (
             SELECT 1
-            FROM public.users u
-            INNER JOIN public.school_memberships sm
-                ON sm.user_id = u.id
-
-            WHERE u.id = auth.uid()
-              AND u.account_status = 'active'
-              AND sm.school_id = p_school_id
+            FROM public.school_memberships sm
+            JOIN public.users u ON u.id = sm.user_id
+            JOIN public.permissions p ON p.permission_code = p_permission_code
+            WHERE sm.school_id = p_school_id
+              AND sm.user_id = auth.uid()
               AND sm.membership_status = 'active'
-
-              AND EXISTS (
-                  SELECT 1
-                  FROM public.user_roles ur
-
-                  INNER JOIN public.roles r
-                      ON r.id = ur.role_id
-                     AND r.school_id = ur.school_id
-
-                  INNER JOIN public.role_permissions rp
-                      ON rp.role_id = r.id
-                     AND rp.school_id = r.school_id
-
-                  INNER JOIN public.permissions p
-                      ON p.id = rp.permission_id
-
-                  WHERE ur.membership_id = sm.id
-                    AND ur.school_id = sm.school_id
-                    AND r.is_active = TRUE
-                    AND rp.granted = TRUE
-                    AND p.permission_code = p_permission_code
-
-                    AND (
-                        ur.expires_at IS NULL
-                        OR ur.expires_at > NOW()
+              AND u.account_status = 'active'
+              AND (
+                    EXISTS (
+                        SELECT 1
+                        FROM public.user_roles ur
+                        JOIN public.roles r
+                          ON r.id = ur.role_id AND r.school_id = ur.school_id
+                        JOIN public.role_permissions rp
+                          ON rp.role_id = r.id AND rp.school_id = r.school_id
+                        WHERE ur.membership_id = sm.id
+                          AND ur.school_id = sm.school_id
+                          AND r.is_active = TRUE
+                          AND rp.granted = TRUE
+                          AND rp.permission_id = p.id
+                          AND (ur.expires_at IS NULL OR ur.expires_at > NOW())
+                    )
+                    OR EXISTS (
+                        SELECT 1
+                        FROM public.user_permission_overrides o
+                        WHERE o.membership_id = sm.id
+                          AND o.school_id = sm.school_id
+                          AND o.permission_id = p.id
+                          AND o.effect = 'allow'
+                          AND (o.expires_at IS NULL OR o.expires_at > NOW())
                     )
               )
-
               AND NOT EXISTS (
-                  SELECT 1
-                  FROM public.user_permission_overrides o
-
-                  INNER JOIN public.permissions p
-                      ON p.id = o.permission_id
-
-                  WHERE o.membership_id = sm.id
-                    AND o.school_id = sm.school_id
-                    AND p.permission_code = p_permission_code
-                    AND o.effect = 'deny'
-
-                    AND (
-                        o.expires_at IS NULL
-                        OR o.expires_at > NOW()
-                    )
+                    SELECT 1
+                    FROM public.user_permission_overrides o
+                    WHERE o.membership_id = sm.id
+                      AND o.school_id = sm.school_id
+                      AND o.permission_id = p.id
+                      AND o.effect = 'deny'
+                      AND (o.expires_at IS NULL OR o.expires_at > NOW())
               )
-        );
+       );
 $$;
 
 REVOKE ALL ON FUNCTION
