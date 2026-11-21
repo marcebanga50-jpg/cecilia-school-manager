@@ -1,23 +1,25 @@
 
--- =====================================================
+-- ============================================================
 -- CECILIA SCHOOL MANAGER
 -- MIGRATION 003
 -- STUDENTS, GUARDIANS AND ENROLLMENTS
+-- VERSION CORRIGEE
 -- PostgreSQL / Supabase
--- =====================================================
+-- ============================================================
 
 BEGIN;
 
--- =====================================================
--- 1. STUDENTS
--- Permanent student records
--- =====================================================
+-- ============================================================
+-- 1. ELEVES
+-- Le matricule est permanent dans un etablissement.
+-- Il ne change pas lors des reinscriptions annuelles.
+-- ============================================================
 
 CREATE TABLE IF NOT EXISTS public.students (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 
     school_id UUID NOT NULL
-        REFERENCES public.schools(id),
+        REFERENCES public.schools(id) ON DELETE RESTRICT,
 
     student_number TEXT NOT NULL,
 
@@ -69,29 +71,40 @@ CREATE TABLE IF NOT EXISTS public.students (
         CHECK (
             date_of_birth IS NULL
             OR date_of_birth <= CURRENT_DATE
-        )
+        ),
+
+    CONSTRAINT valid_student_first_name
+        CHECK (LENGTH(TRIM(first_name)) > 0),
+
+    CONSTRAINT valid_student_last_name
+        CHECK (LENGTH(TRIM(last_name)) > 0),
+
+    CONSTRAINT valid_student_number
+        CHECK (LENGTH(TRIM(student_number)) > 0)
 );
 
 CREATE INDEX IF NOT EXISTS idx_students_school
-    ON public.students(school_id);
+ON public.students(school_id);
 
 CREATE INDEX IF NOT EXISTS idx_students_name
-    ON public.students(school_id, last_name, first_name);
+ON public.students(school_id, last_name, first_name);
 
 CREATE INDEX IF NOT EXISTS idx_students_number
-    ON public.students(student_number);
+ON public.students(student_number);
+
+CREATE INDEX IF NOT EXISTS idx_students_status
+ON public.students(school_id, status);
 
 
--- =====================================================
--- 2. GUARDIANS
--- Parents and legal guardians
--- =====================================================
+-- ============================================================
+-- 2. PARENTS ET TUTEURS
+-- ============================================================
 
 CREATE TABLE IF NOT EXISTS public.guardians (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 
     school_id UUID NOT NULL
-        REFERENCES public.schools(id),
+        REFERENCES public.schools(id) ON DELETE RESTRICT,
 
     first_name TEXT NOT NULL,
     last_name TEXT NOT NULL,
@@ -109,20 +122,27 @@ CREATE TABLE IF NOT EXISTS public.guardians (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 
     CONSTRAINT unique_guardian_school_pair
-        UNIQUE (id, school_id)
+        UNIQUE (id, school_id),
+
+    CONSTRAINT valid_guardian_first_name
+        CHECK (LENGTH(TRIM(first_name)) > 0),
+
+    CONSTRAINT valid_guardian_last_name
+        CHECK (LENGTH(TRIM(last_name)) > 0)
 );
 
 CREATE INDEX IF NOT EXISTS idx_guardians_school
-    ON public.guardians(school_id);
+ON public.guardians(school_id);
 
 CREATE INDEX IF NOT EXISTS idx_guardians_phone
-    ON public.guardians(school_id, phone);
+ON public.guardians(school_id, phone);
 
 
--- =====================================================
--- 3. STUDENT GUARDIANS
--- Relationships between students and guardians
--- =====================================================
+-- ============================================================
+-- 3. RELATION ENTRE ELEVES ET PARENTS
+-- Un parent peut etre associe a plusieurs enfants.
+-- Un eleve peut avoir plusieurs responsables.
+-- ============================================================
 
 CREATE TABLE IF NOT EXISTS public.student_guardians (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -168,20 +188,30 @@ CREATE TABLE IF NOT EXISTS public.student_guardians (
                 'relative',
                 'other'
             )
-        )
+        ),
+
+    CONSTRAINT student_guardian_id_school_unique
+        UNIQUE (id, school_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_student_guardians_student
-    ON public.student_guardians(student_id);
+ON public.student_guardians(school_id, student_id);
 
 CREATE INDEX IF NOT EXISTS idx_student_guardians_guardian
-    ON public.student_guardians(guardian_id);
+ON public.student_guardians(school_id, guardian_id);
+
+-- Un seul responsable principal par eleve.
+CREATE UNIQUE INDEX IF NOT EXISTS
+uq_student_primary_guardian
+ON public.student_guardians(school_id, student_id)
+WHERE is_primary = TRUE;
 
 
--- =====================================================
--- 4. ENROLLMENTS
--- Annual student registrations and renewals
--- =====================================================
+-- ============================================================
+-- 4. INSCRIPTIONS ET REINSCRIPTIONS ANNUELLES
+-- L'eleve garde son matricule permanent.
+-- Chaque annee scolaire possede une inscription distincte.
+-- ============================================================
 
 CREATE TABLE IF NOT EXISTS public.enrollments (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -190,8 +220,6 @@ CREATE TABLE IF NOT EXISTS public.enrollments (
 
     student_id UUID NOT NULL,
 
-    -- These two references will receive their
-    -- foreign keys in migration 004.
     academic_year_id UUID NOT NULL,
 
     class_id UUID NOT NULL,
@@ -207,10 +235,10 @@ CREATE TABLE IF NOT EXISTS public.enrollments (
     status TEXT NOT NULL DEFAULT 'pending',
 
     registered_by UUID
-        REFERENCES public.users(id),
+        REFERENCES public.users(id) ON DELETE SET NULL,
 
     validated_by UUID
-        REFERENCES public.users(id),
+        REFERENCES public.users(id) ON DELETE SET NULL,
 
     validated_at TIMESTAMPTZ,
 
@@ -230,6 +258,14 @@ CREATE TABLE IF NOT EXISTS public.enrollments (
 
     CONSTRAINT unique_enrollment_school_pair
         UNIQUE (id, school_id),
+
+    -- Utilisees par les controles des documents,
+    -- transferts et presences des migrations suivantes.
+    CONSTRAINT enrollment_id_school_student_unique
+        UNIQUE (id, school_id, student_id),
+
+    CONSTRAINT enrollment_id_school_class_year_unique
+        UNIQUE (id, school_id, class_id, academic_year_id),
 
     CONSTRAINT valid_enrollment_type
         CHECK (
@@ -251,29 +287,32 @@ CREATE TABLE IF NOT EXISTS public.enrollments (
             (validated_at IS NULL AND validated_by IS NULL)
             OR
             (validated_at IS NOT NULL AND validated_by IS NOT NULL)
-        )
+        ),
+
+    CONSTRAINT valid_enrollment_number
+        CHECK (LENGTH(TRIM(enrollment_number)) > 0)
 );
 
 CREATE INDEX IF NOT EXISTS idx_enrollments_school
-    ON public.enrollments(school_id);
+ON public.enrollments(school_id);
 
 CREATE INDEX IF NOT EXISTS idx_enrollments_student
-    ON public.enrollments(student_id);
+ON public.enrollments(school_id, student_id);
 
 CREATE INDEX IF NOT EXISTS idx_enrollments_year
-    ON public.enrollments(academic_year_id);
+ON public.enrollments(school_id, academic_year_id);
 
 CREATE INDEX IF NOT EXISTS idx_enrollments_class
-    ON public.enrollments(class_id);
+ON public.enrollments(school_id, class_id);
 
 CREATE INDEX IF NOT EXISTS idx_enrollments_status
-    ON public.enrollments(school_id, status);
+ON public.enrollments(school_id, status);
 
 
--- =====================================================
--- 5. ENROLLMENT DOCUMENTS
--- Required documents and verification
--- =====================================================
+-- ============================================================
+-- 5. DOCUMENTS D'INSCRIPTION
+-- Chaque document appartient au meme eleve que l'inscription.
+-- ============================================================
 
 CREATE TABLE IF NOT EXISTS public.enrollment_documents (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -295,7 +334,7 @@ CREATE TABLE IF NOT EXISTS public.enrollment_documents (
     verification_status TEXT NOT NULL DEFAULT 'pending',
 
     verified_by UUID
-        REFERENCES public.users(id),
+        REFERENCES public.users(id) ON DELETE SET NULL,
 
     verified_at TIMESTAMPTZ,
 
@@ -309,8 +348,8 @@ CREATE TABLE IF NOT EXISTS public.enrollment_documents (
         ON DELETE RESTRICT,
 
     CONSTRAINT enrollment_document_enrollment_fk
-        FOREIGN KEY (enrollment_id, school_id)
-        REFERENCES public.enrollments(id, school_id)
+        FOREIGN KEY (enrollment_id, school_id, student_id)
+        REFERENCES public.enrollments(id, school_id, student_id)
         ON DELETE RESTRICT,
 
     CONSTRAINT valid_document_status
@@ -327,17 +366,29 @@ CREATE TABLE IF NOT EXISTS public.enrollment_documents (
             (verified_at IS NULL AND verified_by IS NULL)
             OR
             (verified_at IS NOT NULL AND verified_by IS NOT NULL)
-        )
+        ),
+
+    CONSTRAINT valid_document_type
+        CHECK (LENGTH(TRIM(document_type)) > 0),
+
+    CONSTRAINT valid_document_url
+        CHECK (LENGTH(TRIM(file_url)) > 0)
 );
 
 CREATE INDEX IF NOT EXISTS idx_enrollment_documents_enrollment
-    ON public.enrollment_documents(enrollment_id);
+ON public.enrollment_documents(school_id, enrollment_id);
+
+CREATE INDEX IF NOT EXISTS idx_enrollment_documents_student
+ON public.enrollment_documents(school_id, student_id);
+
+CREATE INDEX IF NOT EXISTS idx_enrollment_documents_status
+ON public.enrollment_documents(school_id, verification_status);
 
 
--- =====================================================
--- 6. STUDENT TRANSFERS
--- Internal and external transfers
--- =====================================================
+-- ============================================================
+-- 6. TRANSFERTS INTERNES ET EXTERNES
+-- L'inscription et l'eleve doivent correspondre.
+-- ============================================================
 
 CREATE TABLE IF NOT EXISTS public.student_transfers (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -361,7 +412,7 @@ CREATE TABLE IF NOT EXISTS public.student_transfers (
     reason TEXT,
 
     approved_by UUID
-        REFERENCES public.users(id),
+        REFERENCES public.users(id) ON DELETE SET NULL,
 
     approval_date TIMESTAMPTZ,
 
@@ -375,8 +426,8 @@ CREATE TABLE IF NOT EXISTS public.student_transfers (
         ON DELETE RESTRICT,
 
     CONSTRAINT transfer_enrollment_fk
-        FOREIGN KEY (enrollment_id, school_id)
-        REFERENCES public.enrollments(id, school_id)
+        FOREIGN KEY (enrollment_id, school_id, student_id)
+        REFERENCES public.enrollments(id, school_id, student_id)
         ON DELETE RESTRICT,
 
     CONSTRAINT valid_transfer_type
@@ -407,19 +458,32 @@ CREATE TABLE IF NOT EXISTS public.student_transfers (
                 transfer_type = 'external'
                 AND destination_school IS NOT NULL
             )
+        ),
+
+    CONSTRAINT valid_transfer_approval
+        CHECK (
+            (approved_by IS NULL AND approval_date IS NULL)
+            OR
+            (approved_by IS NOT NULL AND approval_date IS NOT NULL)
         )
 );
 
 CREATE INDEX IF NOT EXISTS idx_transfers_student
-    ON public.student_transfers(student_id);
+ON public.student_transfers(school_id, student_id);
 
 CREATE INDEX IF NOT EXISTS idx_transfers_school
-    ON public.student_transfers(school_id);
+ON public.student_transfers(school_id);
+
+CREATE INDEX IF NOT EXISTS idx_transfers_enrollment
+ON public.student_transfers(school_id, enrollment_id);
+
+CREATE INDEX IF NOT EXISTS idx_transfers_date
+ON public.student_transfers(school_id, transfer_date);
 
 
--- =====================================================
--- 7. UPDATED_AT TRIGGERS
--- =====================================================
+-- ============================================================
+-- 7. DECLENCHEURS updated_at
+-- ============================================================
 
 DROP TRIGGER IF EXISTS trg_students_updated_at
 ON public.students;
@@ -448,9 +512,8 @@ FOR EACH ROW
 EXECUTE FUNCTION public.set_updated_at();
 
 
--- =====================================================
--- END OF MIGRATION 003
--- =====================================================
+-- ============================================================
+-- FIN MIGRATION 003
+-- ============================================================
 
 COMMIT;
-
