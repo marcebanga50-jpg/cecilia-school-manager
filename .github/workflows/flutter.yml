@@ -1,3 +1,4 @@
+
 name: Flutter CI - Cecilia School Manager
 
 on:
@@ -38,7 +39,7 @@ jobs:
       - name: Show Flutter version
         run: flutter --version
 
-      - name: Generate missing Android platform files
+      - name: Generate Android platform files
         run: flutter create --platforms=android .
 
       - name: Verify Android Gradle project
@@ -51,26 +52,12 @@ jobs:
 
       - name: Verify AuthService files
         run: |
-          echo "========== CURRENT DIRECTORY =========="
-          pwd
-
-          echo "========== CURRENT COMMIT =========="
-          git rev-parse HEAD
-
-          echo "========== PROJECT FILES =========="
-          ls -la lib
-
-          echo "========== SERVICES DIRECTORY =========="
-          ls -la lib/services
-
-          echo "========== LOGIN SCREEN IMPORT =========="
-          grep -n "auth_service.dart" lib/screens/login_screen.dart
-
-          echo "========== VERIFY FILE EXISTENCE =========="
+          echo "Checking project structure..."
+          find lib -maxdepth 4 -type f
           test -f lib/services/auth_service.dart
           test -f lib/screens/login_screen.dart
-
-          echo "AUTH SERVICE FILES VERIFIED SUCCESSFULLY"
+          grep -n "auth_service.dart" lib/screens/login_screen.dart
+          echo "AuthService files verified."
 
       - name: Check Dart and Flutter code
         run: flutter analyze lib
