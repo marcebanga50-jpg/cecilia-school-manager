@@ -13,7 +13,7 @@ dependencies:
 
   cupertino_icons: ^1.0.8
 
-  # Connexion Supabase - conservée pour la future synchronisation
+  # Connexion et authentification Supabase
   supabase_flutter: ^2.18.3
 
   # Base de données locale SQLite
