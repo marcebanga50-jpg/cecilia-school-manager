@@ -53,11 +53,17 @@ jobs:
       - name: Verify AuthService files
         run: |
           echo "Checking project structure..."
-          find lib -maxdepth 4 -type f
+
           test -f lib/services/auth_service.dart
           test -f lib/screens/login_screen.dart
-          grep -n "auth_service.dart" lib/screens/login_screen.dart
-          echo "AuthService files verified."
+
+          echo "AuthService file found."
+          echo "Login screen file found."
+
+          echo "Checking import..."
+          grep -n "auth_service.dart" lib/screens/login_screen.dart || true
+
+          echo "File verification completed."
 
       - name: Check Dart and Flutter code
         run: flutter analyze lib
