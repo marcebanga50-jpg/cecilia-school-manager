@@ -645,6 +645,7 @@ class _RegistrationPageState extends State<RegistrationPage> {
 // TABLEAU DE BORD
 // --------------------------------------------------
 
+
 class SchoolHomePage extends StatelessWidget {
   final Map<String, dynamic> data;
 
@@ -655,8 +656,11 @@ class SchoolHomePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final school = data['school'] as Map<String, dynamic>;
-    final user = data['user'] as Map<String, dynamic>;
+    final school =
+        data['school'] as Map<String, dynamic>;
+
+    final user =
+        data['user'] as Map<String, dynamic>;
 
     return Scaffold(
       appBar: AppBar(
@@ -664,9 +668,93 @@ class SchoolHomePage extends StatelessWidget {
         actions: [
           IconButton(
             tooltip: 'Déconnexion',
-            onPressed: () => AuthService.instance.signOut(),
+            onPressed: () async {
+              await AuthService.instance.signOut();
+            },
             icon: const Icon(Icons.logout),
           ),
         ],
       ),
- 
+      body: ListView(
+        padding: const EdgeInsets.all(22),
+        children: [
+          const Icon(
+            Icons.school_rounded,
+            size: 65,
+            color: Color(0xFF145A3A),
+          ),
+          const SizedBox(height: 20),
+          Text(
+            'Bienvenue ${user['first_name']} !',
+            style: const TextStyle(
+              fontSize: 25,
+              fontWeight: FontWeight.bold,
+              color: Color(0xFF145A3A),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            school['name']?.toString() ?? '',
+            style: const TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Ville : ${school['city'] ?? 'Non renseignée'}',
+          ),
+          Text(
+            'Code : ${school['school_code'] ?? ''}',
+          ),
+          const SizedBox(height: 20),
+          Card(
+            child: ListTile(
+              leading: const Icon(
+                Icons.admin_panel_settings,
+                color: Color(0xFF145A3A),
+              ),
+              title: const Text('Votre rôle'),
+              subtitle: Text(
+                data['role']?.toString() ?? '',
+              ),
+            ),
+          ),
+          const SizedBox(height: 25),
+          const Text(
+            'Tableau de bord',
+            style: TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 15),
+          const Card(
+            child: ListTile(
+              leading: Icon(Icons.people_alt),
+              title: Text('Gestion des élèves'),
+              subtitle: Text('Module à connecter'),
+            ),
+          ),
+          const Card(
+            child: ListTile(
+              leading: Icon(Icons.groups),
+              title: Text('Gestion du personnel'),
+              subtitle: Text('Module à connecter'),
+            ),
+          ),
+          const Card(
+            child: ListTile(
+              leading: Icon(Icons.settings),
+              title: Text('Rôles et permissions'),
+              subtitle: Text(
+                'Administration de l’établissement',
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
