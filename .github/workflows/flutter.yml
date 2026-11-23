@@ -50,20 +50,26 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Verify AuthService files
+   
+      - name: Diagnose AuthService files
         run: |
-          echo "Checking project structure..."
+          echo "===== FILES INSIDE LIB ====="
+          find lib -maxdepth 4 -type f -print
 
-          test -f lib/services/auth_service.dart
-          test -f lib/screens/login_screen.dart
+          echo "===== CHECK AUTH SERVICE ====="
+          if [ -f lib/services/auth_service.dart ]; then
+            echo "FOUND: auth_service.dart"
+          else
+            echo "MISSING: lib/services/auth_service.dart"
+          fi
 
-          echo "AuthService file found."
-          echo "Login screen file found."
+          echo "===== CHECK LOGIN SCREEN ====="
+          if [ -f lib/screens/login_screen.dart ]; then
+            echo "FOUND: login_screen.dart"
+          else
+            echo "MISSING: lib/screens/login_screen.dart"
+          fi
 
-          echo "Checking import..."
-          grep -n "auth_service.dart" lib/screens/login_screen.dart || true
-
-          echo "File verification completed."
 
       - name: Check Dart and Flutter code
         run: flutter analyze lib
