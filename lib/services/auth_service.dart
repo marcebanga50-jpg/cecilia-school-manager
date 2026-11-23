@@ -6,20 +6,16 @@ class AuthService {
 
   static final AuthService instance = AuthService._();
 
-  final SupabaseClient _supabase = Supabase.instance.client;
+  final SupabaseClient _db = Supabase.instance.client;
 
-  // Utilisateur actuellement connecté
-  User? get currentUser => _supabase.auth.currentUser;
+  User? get currentUser => _db.auth.currentUser;
 
-  // Vérifier si une session existe
   bool get isAuthenticated => currentUser != null;
 
-  // Écouter les changements de connexion
   Stream<AuthState> get authStateChanges =>
-      _supabase.auth.onAuthStateChange;
+      _db.auth.onAuthStateChange;
 
-  // Connexion avec adresse e-mail et mot de passe
-  Future<AuthResponse> signIn({
+  Future<void> signIn({
     required String email,
     required String password,
   }) async {
@@ -29,15 +25,112 @@ class AuthService {
       );
     }
 
-    return await _supabase.auth.signInWithPassword(
+    await _db.auth.signInWithPassword(
       email: email.trim(),
       password: password,
     );
   }
 
-  // Déconnexion
+  Future<Map<String, dynamic>?> loadMySchoolContext() async {
+    final user = currentUser;
+    if (user == null) return null;
+
+    // Termine une inscription interrompue par la confirmation email.
+    final metadata = user.userMetadata ?? {};
+
+    if (metadata['school_name'] != null) {
+      final existing = await _db.rpc('get_my_school_context');
+
+      if (existing == null) {
+        return await _completeRegistration(metadata);
+      }
+
+      return Map<String, dynamic>.from(existing as Map);
+    }
+
+    final result = await _db.rpc('get_my_school_context');
+
+    if (result == null) return null;
+
+    return Map<String, dynamic>.from(result as Map);
+  }
+
+  Future<Map<String, dynamic>?> registerSchoolOwner({
+    required String firstName,
+    required String lastName,
+    required String phone,
+    required String schoolName,
+    required String city,
+    required String address,
+    required String schoolPhone,
+    required String schoolEmail,
+    required String email,
+    required String password,
+  }) async {
+    final values = {
+      'first_name': firstName.trim(),
+      'last_name': lastName.trim(),
+      'phone': phone.trim(),
+      'school_name': schoolName.trim(),
+      'city': city.trim(),
+      'address': address.trim(),
+      'school_phone': schoolPhone.trim(),
+      'school_email': schoolEmail.trim(),
+    };
+
+    if (values['first_name']!.isEmpty ||
+        values['last_name']!.isEmpty ||
+        values['school_name']!.isEmpty ||
+        email.trim().isEmpty ||
+        password.length < 8) {
+      throw const AuthException(
+        'Veuillez compléter les champs obligatoires. '
+        'Le mot de passe doit contenir au moins 8 caractères.',
+      );
+    }
+
+    final response = await _db.auth.signUp(
+      email: email.trim(),
+      password: password,
+      data: values,
+    );
+
+    if (response.session == null) {
+      // L'adresse doit être confirmée avant de terminer
+      // la création de l'établissement.
+      return null;
+    }
+
+    return await _completeRegistration(values);
+  }
+
+  Future<Map<String, dynamic>> _completeRegistration(
+    Map<String, dynamic> values,
+  ) async {
+    final result = await _db.rpc(
+      'register_school_owner',
+      params: {
+        'p_first_name': values['first_name'],
+        'p_last_name': values['last_name'],
+        'p_phone': values['phone'],
+        'p_school_name': values['school_name'],
+        'p_city': values['city'],
+        'p_address': values['address'],
+        'p_school_phone': values['school_phone'],
+        'p_school_email': values['school_email'],
+      },
+    );
+
+    if (result == null) {
+      throw Exception(
+        'La création du profil et de l’établissement a échoué.',
+      );
+    }
+
+    return Map<String, dynamic>.from(result as Map);
+  }
+
   Future<void> signOut() async {
-    await _supabase.auth.signOut();
+    await _db.auth.signOut();
   }
 }
-
