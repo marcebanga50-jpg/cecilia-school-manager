@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+
+import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'screens/login_screen.dart';
@@ -8,8 +9,7 @@ Future<void> main() async {
 
   await Supabase.initialize(
     url: 'https://rhxzbsydsxmbzsoshirh.supabase.co',
-    publishableKey:
-        'sb_publishable_w-wLEIZYCUudVqKN-pMI1Q_cmjS4Tdv',
+    publishableKey: 'sb_publishable_w-wLEIZYCUudVqKN-pMI1Q_cmjS4Tdv',
   );
 
   runApp(const CeciliaSchoolManager());
@@ -55,8 +55,8 @@ class SessionGate extends StatelessWidget {
     return StreamBuilder<AuthState>(
       stream: supabase.auth.onAuthStateChange,
       builder: (context, snapshot) {
-        final session = snapshot.data?.session ??
-            supabase.auth.currentSession;
+        final session =
+            snapshot.data?.session ?? supabase.auth.currentSession;
 
         if (session == null) {
           return const LoginScreen();
