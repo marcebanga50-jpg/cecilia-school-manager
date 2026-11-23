@@ -11,9 +11,13 @@ dependencies:
   flutter:
     sdk: flutter
 
+  # Interface Material officielle pour Flutter 3.50
+  material_ui: ^1.11.1
+
+  # Icônes
   cupertino_icons: ^1.0.8
 
-  # Connexion et authentification Supabase
+  # Authentification et synchronisation Supabase
   supabase_flutter: ^2.18.3
 
   # Base de données locale SQLite
