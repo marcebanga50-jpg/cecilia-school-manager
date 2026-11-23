@@ -1,5 +1,5 @@
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'screens/login_screen.dart';
@@ -132,7 +132,9 @@ class AccountVerificationScreen extends StatelessWidget {
                 Text(
                   email,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.black54),
+                  style: const TextStyle(
+                    color: Colors.black54,
+                  ),
                 ),
                 const SizedBox(height: 25),
                 const Text(
