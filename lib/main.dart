@@ -2,14 +2,15 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'screens/login_screen.dart';
+import 'services/auth_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   await Supabase.initialize(
     url: 'https://rhxzbsydsxmbzsoshirh.supabase.co',
-    publishableKey: 'sb_publishable_w-wLEIZYCUudVqKN-pMI1Q_cmjS4Tdv',
+    publishableKey:
+        'sb_publishable_w-wLEIZYCUudVqKN-pMI1Q_cmjS4Tdv',
   );
 
   runApp(const CeciliaSchoolManager());
@@ -45,52 +46,164 @@ class CeciliaSchoolManager extends StatelessWidget {
   }
 }
 
+// --------------------------------------------------
+// SESSION GATE
+// --------------------------------------------------
+
 class SessionGate extends StatelessWidget {
   const SessionGate({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final supabase = Supabase.instance.client;
-
     return StreamBuilder<AuthState>(
-      stream: supabase.auth.onAuthStateChange,
+      stream: AuthService.instance.authStateChanges,
       builder: (context, snapshot) {
-        final session =
-            snapshot.data?.session ?? supabase.auth.currentSession;
+        final user = AuthService.instance.currentUser;
 
-        if (session == null) {
-          return const LoginScreen();
+        if (user == null) {
+          return const LoginPage();
         }
 
-        return AccountVerificationScreen(
-          email: session.user.email ?? '',
+        return AccountGate(
+          key: ValueKey(user.id),
         );
       },
     );
   }
 }
 
-class AccountVerificationScreen extends StatelessWidget {
-  final String email;
+// --------------------------------------------------
+// VERIFICATION DU COMPTE
+// --------------------------------------------------
 
-  const AccountVerificationScreen({
+class AccountGate extends StatefulWidget {
+  const AccountGate({super.key});
+
+  @override
+  State<AccountGate> createState() => _AccountGateState();
+}
+
+class _AccountGateState extends State<AccountGate> {
+  late Future<Map<String, dynamic>?> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = AuthService.instance.loadMySchoolContext();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<Map<String, dynamic>?>(
+      future: _future,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const LoadingPage();
+        }
+
+        if (snapshot.hasError) {
+          return ErrorPage(
+            message: snapshot.error.toString(),
+            onRetry: () {
+              setState(() {
+                _future =
+                    AuthService.instance.loadMySchoolContext();
+              });
+            },
+          );
+        }
+
+        final data = snapshot.data;
+
+        if (data == null) {
+          return const IncompleteAccountPage();
+        }
+
+        return SchoolHomePage(data: data);
+      },
+    );
+  }
+}
+
+class LoadingPage extends StatelessWidget {
+  const LoadingPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const Scaffold(
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(
+              color: Color(0xFF145A3A),
+            ),
+            SizedBox(height: 20),
+            Text('Vérification de votre établissement...'),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class ErrorPage extends StatelessWidget {
+  final String message;
+  final VoidCallback onRetry;
+
+  const ErrorPage({
     super.key,
-    required this.email,
+    required this.message,
+    required this.onRetry,
   });
 
-  Future<void> _signOut(BuildContext context) async {
-    try {
-      await Supabase.instance.client.auth.signOut();
-    } catch (error) {
-      if (!context.mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Erreur de déconnexion : $error'),
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(25),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.error_outline,
+                color: Colors.red,
+                size: 55,
+              ),
+              const SizedBox(height: 15),
+              const Text(
+                'Vérification impossible',
+                style: TextStyle(
+                  fontSize: 21,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 20),
+              ElevatedButton(
+                onPressed: onRetry,
+                child: const Text('Réessayer'),
+              ),
+              TextButton(
+                onPressed: () =>
+                    AuthService.instance.signOut(),
+                child: const Text('Se déconnecter'),
+              ),
+            ],
+          ),
         ),
-      );
-    }
+      ),
+    );
   }
+}
+
+class IncompleteAccountPage extends StatelessWidget {
+  const IncompleteAccountPage({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -99,68 +212,220 @@ class AccountVerificationScreen extends StatelessWidget {
         title: const Text('Cecilia School Manager'),
         actions: [
           IconButton(
-            tooltip: 'Déconnexion',
-            onPressed: () => _signOut(context),
+            onPressed: () => AuthService.instance.signOut(),
             icon: const Icon(Icons.logout),
           ),
         ],
       ),
-      body: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 450),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Icon(
-                  Icons.verified_user_outlined,
-                  color: Color(0xFF145A3A),
-                  size: 65,
+      body: const Center(
+        child: Padding(
+          padding: EdgeInsets.all(25),
+          child: Text(
+            'Votre compte existe, mais aucun établissement '
+            'actif ne lui est encore associé.\n\n'
+            'Veuillez terminer votre inscription ou contacter '
+            'l’administrateur de votre établissement.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 17, height: 1.6),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// --------------------------------------------------
+// CONNEXION
+// --------------------------------------------------
+
+class LoginPage extends StatefulWidget {
+  const LoginPage({super.key});
+
+  @override
+  State<LoginPage> createState() => _LoginPageState();
+}
+
+class _LoginPageState extends State<LoginPage> {
+  final _formKey = GlobalKey<FormState>();
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+
+  bool _loading = false;
+  bool _hidden = true;
+
+  Future<void> _login() async {
+    if (!_formKey.currentState!.validate()) return;
+
+    setState(() => _loading = true);
+
+    try {
+      await AuthService.instance.signIn(
+        email: _email.text,
+        password: _password.text,
+      );
+    } catch (e) {
+      if (mounted) {
+        _message('Connexion impossible : $e');
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  void _message(String value) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(value)),
+    );
+  }
+
+  @override
+  void dispose() {
+    _email.dispose();
+    _password.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const green = Color(0xFF145A3A);
+    const gold = Color(0xFFD6A43B);
+
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(25),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 430),
+              child: Form(
+                key: _formKey,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const SizedBox(height: 25),
+                    const Icon(
+                      Icons.school_rounded,
+                      size: 85,
+                      color: green,
+                    ),
+                    const SizedBox(height: 15),
+                    const Text(
+                      'CECILIA',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 31,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 4,
+                        color: green,
+                      ),
+                    ),
+                    const Text(
+                      'SCHOOL MANAGER',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: gold,
+                        letterSpacing: 3,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 45),
+                    const Text(
+                      'Bienvenue !',
+                      style: TextStyle(
+                        fontSize: 26,
+                        fontWeight: FontWeight.bold,
+                        color: green,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Connectez-vous à votre espace de gestion scolaire.',
+                    ),
+                    const SizedBox(height: 25),
+                    TextFormField(
+                      controller: _email,
+                      keyboardType: TextInputType.emailAddress,
+                      decoration: const InputDecoration(
+                        labelText: 'Adresse e-mail',
+                        prefixIcon: Icon(Icons.email_outlined),
+                        border: OutlineInputBorder(),
+                      ),
+                      validator: (v) =>
+                          v == null || !v.contains('@')
+                              ? 'Adresse e-mail invalide'
+                              : null,
+                    ),
+                    const SizedBox(height: 18),
+                    TextFormField(
+                      controller: _password,
+                      obscureText: _hidden,
+                      decoration: InputDecoration(
+                        labelText: 'Mot de passe',
+                        prefixIcon: const Icon(Icons.lock_outline),
+                        border: const OutlineInputBorder(),
+                        suffixIcon: IconButton(
+                          onPressed: () =>
+                              setState(() => _hidden = !_hidden),
+                          icon: Icon(
+                            _hidden
+                                ? Icons.visibility
+                                : Icons.visibility_off,
+                          ),
+                        ),
+                      ),
+                      validator: (v) =>
+                          v == null || v.isEmpty
+                              ? 'Mot de passe obligatoire'
+                              : null,
+                    ),
+                    const SizedBox(height: 25),
+                    SizedBox(
+                      height: 55,
+                      child: FilledButton(
+                        onPressed: _loading ? null : _login,
+                        child: _loading
+                            ? const CircularProgressIndicator(
+                                color: Colors.white,
+                              )
+                            : const Text(
+                                'Se connecter',
+                                style: TextStyle(fontSize: 17),
+                              ),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    const Center(
+                      child: Text('Nouvel établissement ?'),
+                    ),
+                    Center(
+                      child: TextButton(
+                        onPressed: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  const RegistrationPage(),
+                            ),
+                          );
+                        },
+                        child: const Text(
+                          'Créer un compte',
+                          style: TextStyle(
+                            color: green,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 25),
+                    const Text(
+                      'Accès réservé aux utilisateurs autorisés.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.grey),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 20),
-                const Text(
-                  'Session Supabase active',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 23,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF145A3A),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  email,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Colors.black54,
-                  ),
-                ),
-                const SizedBox(height: 25),
-                const Text(
-                  'Votre session est ouverte. '
-                  'La vérification du profil utilisateur, '
-                  'de l’établissement et des permissions '
-                  'reste nécessaire avant l’accès au tableau de bord.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(height: 1.6),
-                ),
-                const SizedBox(height: 25),
-                const CircularProgressIndicator(
-                  color: Color(0xFF145A3A),
-                ),
-                const SizedBox(height: 12),
-                const Text(
-                  'Vérification du compte à venir',
-                  style: TextStyle(color: Colors.grey),
-                ),
-                const SizedBox(height: 25),
-                OutlinedButton.icon(
-                  onPressed: () => _signOut(context),
-                  icon: const Icon(Icons.logout),
-                  label: const Text('Se déconnecter'),
-                ),
-              ],
+              ),
             ),
           ),
         ),
@@ -168,3 +433,240 @@ class AccountVerificationScreen extends StatelessWidget {
     );
   }
 }
+
+// --------------------------------------------------
+// INSCRIPTION ET CREATION D'UN ETABLISSEMENT
+// --------------------------------------------------
+
+class RegistrationPage extends StatefulWidget {
+  const RegistrationPage({super.key});
+
+  @override
+  State<RegistrationPage> createState() =>
+      _RegistrationPageState();
+}
+
+class _RegistrationPageState extends State<RegistrationPage> {
+  final _formKey = GlobalKey<FormState>();
+
+  final _first = TextEditingController();
+  final _last = TextEditingController();
+  final _phone = TextEditingController();
+  final _school = TextEditingController();
+  final _city = TextEditingController();
+  final _address = TextEditingController();
+  final _schoolPhone = TextEditingController();
+  final _schoolEmail = TextEditingController();
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+
+  bool _loading = false;
+  bool _hidden = true;
+
+  Future<void> _register() async {
+    if (!_formKey.currentState!.validate()) return;
+
+    setState(() => _loading = true);
+
+    try {
+      final result =
+          await AuthService.instance.registerSchoolOwner(
+        firstName: _first.text,
+        lastName: _last.text,
+        phone: _phone.text,
+        schoolName: _school.text,
+        city: _city.text,
+        address: _address.text,
+        schoolPhone: _schoolPhone.text,
+        schoolEmail: _schoolEmail.text,
+        email: _email.text,
+        password: _password.text,
+      );
+
+      if (!mounted) return;
+
+      if (result == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Compte créé. Confirmez votre adresse e-mail, '
+              'puis connectez-vous pour terminer l’inscription.',
+            ),
+          ),
+        );
+        Navigator.pop(context);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Inscription impossible : $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Widget _field(
+    String label,
+    TextEditingController controller, {
+    bool required = true,
+    TextInputType? type,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: TextFormField(
+        controller: controller,
+        keyboardType: type,
+        decoration: InputDecoration(
+          labelText: label,
+          border: const OutlineInputBorder(),
+        ),
+        validator: (value) {
+          if (required && (value == null || value.trim().isEmpty)) {
+            return 'Ce champ est obligatoire';
+          }
+          return null;
+        },
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    for (final c in [
+      _first, _last, _phone, _school, _city,
+      _address, _schoolPhone, _schoolEmail,
+      _email, _password,
+    ]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Créer un établissement')),
+      body: SafeArea(
+        child: Form(
+          key: _formKey,
+          child: ListView(
+            padding: const EdgeInsets.all(22),
+            children: [
+              const Text(
+                'Inscription de votre établissement',
+                style: TextStyle(
+                  fontSize: 23,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF145A3A),
+                ),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Vous deviendrez le premier administrateur '
+                'principal de votre établissement.',
+              ),
+              const SizedBox(height: 25),
+              const Text(
+                'INFORMATIONS DU RESPONSABLE',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 14),
+              _field('Prénom', _first),
+              _field('Nom', _last),
+              _field('Téléphone', _phone, required: false),
+              const SizedBox(height: 12),
+              const Text(
+                'INFORMATIONS DE L’ÉTABLISSEMENT',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 14),
+              _field('Nom de l’établissement', _school),
+              _field('Ville', _city),
+              _field('Adresse', _address, required: false),
+              _field('Téléphone de l’établissement',
+                  _schoolPhone, required: false),
+              _field('E-mail de l’établissement',
+                  _schoolEmail, required: false,
+                  type: TextInputType.emailAddress),
+              const SizedBox(height: 12),
+              const Text(
+                'IDENTIFIANTS DE CONNEXION',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 14),
+              _field(
+                'Adresse e-mail du compte',
+                _email,
+                type: TextInputType.emailAddress,
+              ),
+              TextFormField(
+                controller: _password,
+                obscureText: _hidden,
+                decoration: InputDecoration(
+                  labelText: 'Mot de passe (8 caractères minimum)',
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    onPressed: () =>
+                        setState(() => _hidden = !_hidden),
+                    icon: Icon(_hidden
+                        ? Icons.visibility
+                        : Icons.visibility_off),
+                  ),
+                ),
+                validator: (v) =>
+                    v == null || v.length < 8
+                        ? '8 caractères minimum'
+                        : null,
+              ),
+              const SizedBox(height: 25),
+              SizedBox(
+                height: 54,
+                child: FilledButton(
+                  onPressed: _loading ? null : _register,
+                  child: _loading
+                      ? const CircularProgressIndicator(
+                          color: Colors.white,
+                        )
+                      : const Text('Créer mon établissement'),
+                ),
+              ),
+              const SizedBox(height: 20),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// --------------------------------------------------
+// TABLEAU DE BORD
+// --------------------------------------------------
+
+class SchoolHomePage extends StatelessWidget {
+  final Map<String, dynamic> data;
+
+  const SchoolHomePage({
+    super.key,
+    required this.data,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final school = data['school'] as Map<String, dynamic>;
+    final user = data['user'] as Map<String, dynamic>;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Cecilia School Manager'),
+        actions: [
+          IconButton(
+            tooltip: 'Déconnexion',
+            onPressed: () => AuthService.instance.signOut(),
+            icon: const Icon(Icons.logout),
+          ),
+        ],
+      ),
+ 
