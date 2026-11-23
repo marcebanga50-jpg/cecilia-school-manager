@@ -18,6 +18,7 @@ jobs:
   analyze-and-build:
     name: Analyze and build Android APK
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -47,6 +48,29 @@ jobs:
 
       - name: Install dependencies
         run: flutter pub get
+
+      - name: Verify AuthService files
+        run: |
+          echo "========== CURRENT DIRECTORY =========="
+          pwd
+
+          echo "========== CURRENT COMMIT =========="
+          git rev-parse HEAD
+
+          echo "========== PROJECT FILES =========="
+          ls -la lib
+
+          echo "========== SERVICES DIRECTORY =========="
+          ls -la lib/services
+
+          echo "========== LOGIN SCREEN IMPORT =========="
+          grep -n "auth_service.dart" lib/screens/login_screen.dart
+
+          echo "========== VERIFY FILE EXISTENCE =========="
+          test -f lib/services/auth_service.dart
+          test -f lib/screens/login_screen.dart
+
+          echo "AUTH SERVICE FILES VERIFIED SUCCESSFULLY"
 
       - name: Check Dart and Flutter code
         run: flutter analyze lib
