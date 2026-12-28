@@ -31,14 +31,20 @@ jobs:
 
       - name: Extract consolidated project archive
         run: |
-          test -f cecilia_school_manager_consolide_pret_a_revue.zip
+          if [ -f cecilia_school_manager_consolide_pret_a_revue_corrige.zip ]; then
+            ARCHIVE=cecilia_school_manager_consolide_pret_a_revue_corrige.zip
+          else
+            ARCHIVE=cecilia_school_manager_consolide_pret_a_revue.zip
+          fi
+          test -f "$ARCHIVE"
           mkdir -p /tmp/csm-archive
-          unzip -q cecilia_school_manager_consolide_pret_a_revue.zip -d /tmp/csm-archive
-          PROJECT_DIR="$(find /tmp/csm-archive -type f -name pubspec.yaml -printf '%h\n' | head -n 1)"
+          unzip -q "$ARCHIVE" -d /tmp/csm-archive
+          PROJECT_DIR="$(find /tmp/csm-archive -type f -name pubspec.yaml -printf '%h\\n' | head -n 1)"
           test -n "$PROJECT_DIR"
           cp -a "$PROJECT_DIR"/. .
           test -f pubspec.yaml
           echo "Project extracted from: $PROJECT_DIR"
+          echo "Archive used: $ARCHIVE"
 
       - name: Set up Java
         uses: actions/setup-java@v4
