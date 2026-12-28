@@ -7,6 +7,7 @@ on:
       - build/android-preview-iteration-01
     paths:
       - 'cecilia_school_manager_consolide_pret_a_revue.zip'
+      - 'cecilia_school_manager_consolide_pret_a_revue_corrige.zip'
       - '.github/workflows/flutter.yml'
   pull_request:
     branches: [main]
