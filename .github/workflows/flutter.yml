@@ -39,7 +39,9 @@ jobs:
           test -f "$ARCHIVE"
           mkdir -p /tmp/csm-archive
           unzip -q "$ARCHIVE" -d /tmp/csm-archive
-          PROJECT_DIR="$(find /tmp/csm-archive -type f -name pubspec.yaml -printf '%h\\n' | head -n 1)"
+          PROJECT_FILE="$(find /tmp/csm-archive -type f -name pubspec.yaml -print -quit)"
+          test -n "$PROJECT_FILE"
+          PROJECT_DIR="$(dirname "$PROJECT_FILE")"
           test -n "$PROJECT_DIR"
           cp -a "$PROJECT_DIR"/. .
           test -f pubspec.yaml
