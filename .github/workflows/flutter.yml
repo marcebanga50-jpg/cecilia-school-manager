@@ -1,9 +1,13 @@
-
 name: Flutter CI - Cecilia School Manager
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - build/android-preview-iteration-01
+    paths:
+      - 'cecilia_school_manager_consolide_pret_a_revue.zip'
+      - '.github/workflows/flutter.yml'
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -23,6 +27,17 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Extract consolidated project archive
+        run: |
+          test -f cecilia_school_manager_consolide_pret_a_revue.zip
+          mkdir -p /tmp/csm-archive
+          unzip -q cecilia_school_manager_consolide_pret_a_revue.zip -d /tmp/csm-archive
+          PROJECT_DIR="$(find /tmp/csm-archive -type f -name pubspec.yaml -printf '%h\n' | head -n 1)"
+          test -n "$PROJECT_DIR"
+          cp -a "$PROJECT_DIR"/. .
+          test -f pubspec.yaml
+          echo "Project extracted from: $PROJECT_DIR"
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -50,29 +65,11 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-   
-      - name: Diagnose AuthService files
-        run: |
-          echo "===== FILES INSIDE LIB ====="
-          find lib -maxdepth 4 -type f -print
+      - name: Analyze Flutter code
+        run: flutter analyze
 
-          echo "===== CHECK AUTH SERVICE ====="
-          if [ -f lib/services/auth_service.dart ]; then
-            echo "FOUND: auth_service.dart"
-          else
-            echo "MISSING: lib/services/auth_service.dart"
-          fi
-
-          echo "===== CHECK LOGIN SCREEN ====="
-          if [ -f lib/screens/login_screen.dart ]; then
-            echo "FOUND: login_screen.dart"
-          else
-            echo "MISSING: lib/screens/login_screen.dart"
-          fi
-
-
-      - name: Check Dart and Flutter code
-        run: flutter analyze lib
+      - name: Run tests
+        run: flutter test
 
       - name: Build Android debug APK
         run: flutter build apk --debug
