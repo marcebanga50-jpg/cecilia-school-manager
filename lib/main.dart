@@ -41,7 +41,19 @@ class CeciliaSchoolManager extends StatelessWidget {
           elevation: 0,
         ),
       ),
-      home: const SessionGate(),
+      home: SchoolHomePage(
+        data: const {
+          'school': {
+            'name': 'Établissement de démonstration',
+            'city': 'Ville de démonstration',
+            'school_code': 'DEMO-001',
+          },
+          'user': {
+            'first_name': 'Administrateur',
+          },
+          'role': 'Administrateur principal',
+        },
+      ),
     );
   }
 }
