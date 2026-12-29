@@ -106,8 +106,13 @@ jobs:
       - name: Analyze Flutter code
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
-      - name: Run tests
-        run: flutter test
+      - name: Run tests when test files exist
+        run: |
+          if find test -type f -name '*_test.dart' -print -quit 2>/dev/null | grep -q .; then
+            flutter test
+          else
+            echo "No Flutter test files found; skipping test execution."
+          fi
 
       - name: Build Android debug APK
         run: flutter build apk --debug
