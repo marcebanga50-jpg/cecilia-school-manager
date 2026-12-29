@@ -59,7 +59,7 @@ jobs:
           c = c.replace("(existing == null ? null : existing['is_compulsory'])==true:true;", "(existing == null || existing['is_compulsory'] == true);")
           curriculum.write_text(c)
           s = staff.read_text()
-          s = s.replace("]));)", "]));")
+          s = s.replace("]));)", "])));")
           staff.write_text(s)
           PY
 
