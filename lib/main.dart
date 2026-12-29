@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'services/auth_service.dart';
+import 'pages/local_management_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -791,6 +792,14 @@ class _RegistrationPageState extends State<RegistrationPage> {
 // --------------------------------------------------
 
 
+Widget _moduleCard(BuildContext context, IconData icon, String title, String subtitle, String table) {
+  return Card(child: ListTile(
+    leading: Icon(icon, color: const Color(0xFF145A3A)),
+    title: Text(title), subtitle: Text(subtitle), trailing: const Icon(Icons.chevron_right),
+    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => LocalManagementPage(title: title, table: table))),
+  ));
+}
+
 class SchoolHomePage extends StatelessWidget {
   final Map<String, dynamic> data;
 
@@ -874,29 +883,11 @@ class SchoolHomePage extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 15),
-          const Card(
-            child: ListTile(
-              leading: Icon(Icons.people_alt),
-              title: Text('Gestion des élèves'),
-              subtitle: Text('Module à connecter'),
-            ),
-          ),
-          const Card(
-            child: ListTile(
-              leading: Icon(Icons.groups),
-              title: Text('Gestion du personnel'),
-              subtitle: Text('Module à connecter'),
-            ),
-          ),
-          const Card(
-            child: ListTile(
-              leading: Icon(Icons.settings),
-              title: Text('Rôles et permissions'),
-              subtitle: Text(
-                'Administration de l’établissement',
-              ),
-            ),
-          ),
+          _moduleCard(context, Icons.class_, 'Gestion des classes', 'Créer, modifier et supprimer les classes', 'classes'),
+          _moduleCard(context, Icons.people_alt, 'Gestion des élèves', 'Dossiers des élèves et matricules', 'students'),
+          _moduleCard(context, Icons.school, 'Gestion des enseignants', 'Coordonnées et spécialités', 'teachers'),
+          _moduleCard(context, Icons.groups, 'Gestion du personnel', 'Employés et fonctions', 'staff'),
+          const Card(child: ListTile(leading: Icon(Icons.settings), title: Text('Rôles et permissions'), subtitle: Text('Module en préparation'))),
         ],
       ),
     );
