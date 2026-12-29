@@ -19,6 +19,7 @@ class _LocalManagementPageState extends State<LocalManagementPage> {
   static const Map<String, List<(String, String, bool)>> fields = {
     'classes': [('class_name', 'Nom de la classe', false), ('level', 'Niveau', false), ('academic_year', 'Année scolaire', false), ('room', 'Salle', false)],
     'students': [('matricule', 'Matricule', false), ('first_name', 'Prénom', false), ('last_name', 'Nom', false), ('gender', 'Sexe', false), ('birth_date', 'Date de naissance (AAAA-MM-JJ)', false), ('parent_name', 'Nom du parent', false), ('parent_phone', 'Téléphone du parent', false), ('address', 'Adresse', false), ('enrollment_date', 'Date d’inscription (AAAA-MM-JJ)', false), ('status', 'Statut', false)],
+    'subjects': [('subject_name', 'Nom de la matière', false), ('coefficient', 'Coefficient', true)],
     'teachers': [('first_name', 'Prénom', false), ('last_name', 'Nom', false), ('gender', 'Sexe', false), ('phone', 'Téléphone', false), ('email', 'E-mail', false), ('specialty', 'Spécialité', false), ('address', 'Adresse', false)],
     'staff': [('first_name', 'Prénom', false), ('last_name', 'Nom', false), ('position', 'Fonction', false), ('phone', 'Téléphone', false), ('email', 'E-mail', false), ('salary', 'Salaire', true), ('status', 'Statut', false)],
   };
@@ -120,8 +121,8 @@ class _LocalManagementPageState extends State<LocalManagementPage> {
             itemCount: visible.length,
             itemBuilder: (context, index) {
               final r = visible[index];
-              final title = widget.table == 'classes' ? (r['class_name'] ?? 'Classe').toString() : '${r['first_name'] ?? ''} ${r['last_name'] ?? ''}'.trim();
-              final subtitle = widget.table == 'classes' ? '${r['level'] ?? ''} • ${r['academic_year'] ?? ''}' : '${r['matricule'] ?? r['position'] ?? r['specialty'] ?? r['phone'] ?? ''}';
+              final title = widget.table == 'classes' ? (r['class_name'] ?? 'Classe').toString() : widget.table == 'subjects' ? (r['subject_name'] ?? 'Matière').toString() : '${r['first_name'] ?? ''} ${r['last_name'] ?? ''}'.trim();
+              final subtitle = widget.table == 'classes' ? '${r['level'] ?? ''} • ${r['academic_year'] ?? ''}' : widget.table == 'subjects' ? 'Coefficient : ${r['coefficient'] ?? 1}' : '${r['matricule'] ?? r['position'] ?? r['specialty'] ?? r['phone'] ?? ''}';
               return Card(child: ListTile(
                 leading: CircleAvatar(child: Text(title.isEmpty ? '?' : title[0].toUpperCase())),
                 title: Text(title.isEmpty ? 'Sans nom' : title),
