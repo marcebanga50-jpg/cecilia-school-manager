@@ -384,6 +384,19 @@ class _LoginPageState extends State<LoginPage> {
                     ),
                     Align(
                       alignment: Alignment.centerRight,
+                      child: TextButton.icon(
+                        onPressed: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const PasswordControlPreviewPage(),
+                          ),
+                        ),
+                        icon: const Icon(Icons.password_rounded, size: 18),
+                        label: const Text('Aperçu du contrôle de mot de passe'),
+                      ),
+                    ),
+                    Align(
+                      alignment: Alignment.centerRight,
                       child: TextButton(
                         onPressed: _loading ? null : () async {
                           final email = _email.text.trim();
@@ -878,3 +891,214 @@ class SchoolHomePage extends StatelessWidget {
   }
 }
 
+
+
+// --------------------------------------------------
+// APERCU ISOLE - CONTROLE DU MOT DE PASSE
+// Interface autonome : aucune connexion Supabase.
+// Le branchement à l'authentification sera fait à la fin.
+// --------------------------------------------------
+
+class PasswordControlPreviewPage extends StatefulWidget {
+  const PasswordControlPreviewPage({super.key});
+
+  @override
+  State<PasswordControlPreviewPage> createState() =>
+      _PasswordControlPreviewPageState();
+}
+
+class _PasswordControlPreviewPageState
+    extends State<PasswordControlPreviewPage> {
+  final _password = TextEditingController();
+  final _confirmation = TextEditingController();
+  bool _showPassword = false;
+  bool _showConfirmation = false;
+
+  bool get _hasLength => _password.text.length >= 8;
+  bool get _hasUpper => RegExp(r'[A-Z]').hasMatch(_password.text);
+  bool get _hasLower => RegExp(r'[a-z]').hasMatch(_password.text);
+  bool get _hasNumber => RegExp(r'[0-9]').hasMatch(_password.text);
+  bool get _hasSymbol => RegExp(r'[^A-Za-z0-9]').hasMatch(_password.text);
+  int get _score => [_hasLength, _hasUpper, _hasLower, _hasNumber, _hasSymbol]
+      .where((item) => item).length;
+
+  @override
+  void dispose() {
+    _password.dispose();
+    _confirmation.dispose();
+    super.dispose();
+  }
+
+  Widget _rule(String label, bool passed) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Row(
+        children: [
+          Icon(passed ? Icons.check_circle : Icons.radio_button_unchecked,
+              size: 18, color: passed ? const Color(0xFF145A3A) : Colors.grey),
+          const SizedBox(width: 9),
+          Text(label, style: TextStyle(
+            color: passed ? const Color(0xFF145A3A) : Colors.black54,
+            fontSize: 13,
+          )),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const green = Color(0xFF145A3A);
+    const gold = Color(0xFFD6A43B);
+    final matches = _password.text.isNotEmpty &&
+        _password.text == _confirmation.text;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Contrôle du mot de passe'),
+        backgroundColor: green,
+        foregroundColor: Colors.white,
+      ),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(22),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    width: 76,
+                    height: 76,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: green.withOpacity(.09),
+                      borderRadius: BorderRadius.circular(22),
+                    ),
+                    child: const Icon(Icons.shield_outlined, size: 42, color: green),
+                  ),
+                  const SizedBox(height: 22),
+                  const Text('Sécurisez votre compte',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: green)),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Créez un mot de passe robuste pour protéger les informations de votre établissement.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.black54, height: 1.5)),
+                  const SizedBox(height: 28),
+                  TextField(
+                    controller: _password,
+                    obscureText: !_showPassword,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      labelText: 'Nouveau mot de passe',
+                      hintText: 'Saisissez votre mot de passe',
+                      prefixIcon: const Icon(Icons.lock_outline),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                      suffixIcon: IconButton(
+                        onPressed: () => setState(() => _showPassword = !_showPassword),
+                        icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  Card(
+                    elevation: 0,
+                    color: const Color(0xFFF2F4F0),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text('Robustesse du mot de passe',
+                                style: TextStyle(fontWeight: FontWeight.w600)),
+                              Text(_score <= 2 ? 'Faible' : _score <= 4 ? 'Moyen' : 'Fort',
+                                style: const TextStyle(fontWeight: FontWeight.bold, color: green)),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: LinearProgressIndicator(
+                              value: _score / 5,
+                              minHeight: 8,
+                              backgroundColor: Colors.black12,
+                              color: _score <= 2 ? Colors.orange : green,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          _rule('8 caractères minimum', _hasLength),
+                          _rule('Une lettre majuscule', _hasUpper),
+                          _rule('Une lettre minuscule', _hasLower),
+                          _rule('Au moins un chiffre', _hasNumber),
+                          _rule('Un caractère spécial', _hasSymbol),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  TextField(
+                    controller: _confirmation,
+                    obscureText: !_showConfirmation,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      labelText: 'Confirmer le mot de passe',
+                      prefixIcon: const Icon(Icons.lock_reset_outlined),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                      suffixIcon: IconButton(
+                        onPressed: () => setState(() => _showConfirmation = !_showConfirmation),
+                        icon: Icon(_showConfirmation ? Icons.visibility_off : Icons.visibility),
+                      ),
+                    ),
+                  ),
+                  if (_confirmation.text.isNotEmpty) ...[
+                    const SizedBox(height: 9),
+                    Row(children: [
+                      Icon(matches ? Icons.check_circle : Icons.error_outline,
+                        size: 17, color: matches ? green : Colors.deepOrange),
+                      const SizedBox(width: 7),
+                      Text(matches ? 'Les mots de passe correspondent'
+                        : 'Les mots de passe ne correspondent pas',
+                        style: TextStyle(fontSize: 12, color: matches ? green : Colors.deepOrange)),
+                    ]),
+                  ],
+                  const SizedBox(height: 24),
+                  SizedBox(
+                    height: 54,
+                    child: FilledButton.icon(
+                      onPressed: null,
+                      icon: const Icon(Icons.lock),
+                      label: const Text('Enregistrer le mot de passe'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: green,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'APERÇU UNIQUEMENT • Aucune modification de compte n’est effectuée.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 11, color: Colors.grey),
+                  ),
+                  const SizedBox(height: 10),
+                  OutlinedButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Retour'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
