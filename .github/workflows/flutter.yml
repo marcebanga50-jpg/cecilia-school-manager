@@ -47,6 +47,21 @@ jobs:
           test -f pubspec.yaml
           echo "Project extracted from: $PROJECT_DIR"
           echo "Archive used: $ARCHIVE"
+          # Apply syntax fixes to the two screens before analysis.
+          python3 - <<'PY'
+          from pathlib import Path
+          curriculum = Path("lib/screens/curriculum_management_screen.dart")
+          staff = Path("lib/screens/staff_management_screen.dart")
+          c = curriculum.read_text()
+          c = c.replace("?.toString()??'1':'1');", "?.toString()??'1');")
+          c = c.replace("?.toString()??'':'');", "?.toString()??'');")
+          c = c.replace("?.toString()??'0':'0');", "?.toString()??'0');")
+          c = c.replace("(existing == null ? null : existing['is_compulsory'])==true:true;", "(existing == null || existing['is_compulsory'] == true);")
+          curriculum.write_text(c)
+          s = staff.read_text()
+          s = s.replace("]));)", "]));")
+          staff.write_text(s)
+          PY
 
       - name: Set up Java
         uses: actions/setup-java@v4
