@@ -60,6 +60,10 @@ class SessionGate extends StatelessWidget {
       builder: (context, snapshot) {
         final user = AuthService.instance.currentUser;
 
+        if (snapshot.data?.event == AuthChangeEvent.passwordRecovery) {
+          return const ResetPasswordPage();
+        }
+
         if (user == null) {
           return const LoginPage();
         }
@@ -378,6 +382,30 @@ class _LoginPageState extends State<LoginPage> {
                               ? 'Mot de passe obligatoire'
                               : null,
                     ),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: _loading ? null : () async {
+                          final email = _email.text.trim();
+                          if (email.isEmpty || !email.contains('@')) {
+                            _message('Saisissez d’abord votre adresse e-mail.');
+                            return;
+                          }
+                          setState(() => _loading = true);
+                          try {
+                            await AuthService.instance.sendPasswordRecoveryEmail(email);
+                            if (mounted) {
+                              _message('Si cette adresse est enregistrée, un e-mail de récupération vient d’être envoyé.');
+                            }
+                          } catch (e) {
+                            if (mounted) _message('Envoi impossible : $e');
+                          } finally {
+                            if (mounted) setState(() => _loading = false);
+                          }
+                        },
+                        child: const Text('Mot de passe oublié ?'),
+                      ),
+                    ),
                     const SizedBox(height: 25),
                     SizedBox(
                       height: 55,
@@ -425,6 +453,98 @@ class _LoginPageState extends State<LoginPage> {
                     ),
                   ],
                 ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// --------------------------------------------------
+// REINITIALISATION DU MOT DE PASSE
+// --------------------------------------------------
+
+class ResetPasswordPage extends StatefulWidget {
+  const ResetPasswordPage({super.key});
+
+  @override
+  State<ResetPasswordPage> createState() => _ResetPasswordPageState();
+}
+
+class _ResetPasswordPageState extends State<ResetPasswordPage> {
+  final _formKey = GlobalKey<FormState>();
+  final _password = TextEditingController();
+  final _confirmation = TextEditingController();
+  bool _loading = false;
+
+  Future<void> _savePassword() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() => _loading = true);
+    try {
+      await AuthService.instance.updatePassword(_password.text);
+      await AuthService.instance.signOut();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Mot de passe modifié. Vous pouvez vous connecter.')),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Modification impossible : $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _password.dispose();
+    _confirmation.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Nouveau mot de passe')),
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 430),
+            child: Form(
+              key: _formKey,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Icon(Icons.lock_reset_rounded, size: 64, color: Color(0xFF145A3A)),
+                  const SizedBox(height: 18),
+                  const Text('Créer un nouveau mot de passe', textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 24),
+                  TextFormField(
+                    controller: _password,
+                    obscureText: true,
+                    decoration: const InputDecoration(labelText: 'Nouveau mot de passe', border: OutlineInputBorder()),
+                    validator: (value) => value == null || value.length < 8 ? '8 caractères minimum.' : null,
+                  ),
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    controller: _confirmation,
+                    obscureText: true,
+                    decoration: const InputDecoration(labelText: 'Confirmer le mot de passe', border: OutlineInputBorder()),
+                    validator: (value) => value != _password.text ? 'Les mots de passe ne correspondent pas.' : null,
+                  ),
+                  const SizedBox(height: 22),
+                  FilledButton(
+                    onPressed: _loading ? null : _savePassword,
+                    child: _loading ? const CircularProgressIndicator(color: Colors.white) : const Text('Enregistrer le nouveau mot de passe'),
+                  ),
+                ],
               ),
             ),
           ),
