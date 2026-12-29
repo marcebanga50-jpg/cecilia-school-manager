@@ -886,6 +886,7 @@ class SchoolHomePage extends StatelessWidget {
           _moduleCard(context, Icons.class_, 'Gestion des classes', 'Créer, modifier et supprimer les classes', 'classes'),
           _moduleCard(context, Icons.people_alt, 'Gestion des élèves', 'Dossiers des élèves et matricules', 'students'),
           _moduleCard(context, Icons.school, 'Gestion des enseignants', 'Coordonnées et spécialités', 'teachers'),
+          _moduleCard(context, Icons.menu_book, 'Gestion des matières', 'Matières et coefficients', 'subjects'),
           _moduleCard(context, Icons.groups, 'Gestion du personnel', 'Employés et fonctions', 'staff'),
           const Card(child: ListTile(leading: Icon(Icons.settings), title: Text('Rôles et permissions'), subtitle: Text('Module en préparation'))),
         ],
