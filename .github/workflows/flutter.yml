@@ -96,21 +96,20 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          import re
           path = Path("android/app/src/main/AndroidManifest.xml")
           text = path.read_text()
           if "io.supabase.flutter" not in text:
-              intent_filter = '''
+              intent_filter = """
                   <intent-filter>
                       <action android:name="android.intent.action.VIEW" />
                       <category android:name="android.intent.category.DEFAULT" />
                       <category android:name="android.intent.category.BROWSABLE" />
                       <data android:scheme="io.supabase.flutter" android:host="reset-callback" />
                   </intent-filter>
-          '''
-              text, count = re.subn(r"(\\s*</activity>)", intent_filter + r"\\1", text, count=1)
-              if count != 1:
-                  raise SystemExit("Could not add the password recovery deep link to AndroidManifest.xml")
+              """
+              if "</activity>" not in text:
+                  raise SystemExit("Android activity tag not found in AndroidManifest.xml")
+              text = text.replace("</activity>", intent_filter + "\n        </activity>", 1)
               path.write_text(text)
           PY
 
