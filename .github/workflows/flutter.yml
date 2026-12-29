@@ -92,6 +92,28 @@ jobs:
       - name: Generate Android platform files
         run: flutter create --platforms=android .
 
+      - name: Configure Supabase password recovery deep link
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          path = Path("android/app/src/main/AndroidManifest.xml")
+          text = path.read_text()
+          if "io.supabase.flutter" not in text:
+              intent_filter = '''
+                  <intent-filter>
+                      <action android:name="android.intent.action.VIEW" />
+                      <category android:name="android.intent.category.DEFAULT" />
+                      <category android:name="android.intent.category.BROWSABLE" />
+                      <data android:scheme="io.supabase.flutter" android:host="reset-callback" />
+                  </intent-filter>
+          '''
+              text, count = re.subn(r"(\\s*</activity>)", intent_filter + r"\\1", text, count=1)
+              if count != 1:
+                  raise SystemExit("Could not add the password recovery deep link to AndroidManifest.xml")
+              path.write_text(text)
+          PY
+
       - name: Remove generated placeholder test
         run: rm -f test/widget_test.dart
 
