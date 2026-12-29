@@ -1,4 +1,5 @@
 
+import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class AuthService {
@@ -29,6 +30,26 @@ class AuthService {
       email: email.trim(),
       password: password,
     );
+  }
+
+  /// Envoie un e-mail de récupération et revient sur l'origine Web courante.
+  Future<void> sendPasswordRecoveryEmail(String email) async {
+    final normalizedEmail = email.trim();
+    if (normalizedEmail.isEmpty || !normalizedEmail.contains('@')) {
+      throw const AuthException('Veuillez saisir une adresse e-mail valide.');
+    }
+    await _db.auth.resetPasswordForEmail(
+      normalizedEmail,
+      redirectTo: kIsWeb ? Uri.base.origin : 'io.supabase.flutter://reset-callback/',
+    );
+  }
+
+  /// Met à jour le mot de passe après validation du lien de récupération.
+  Future<void> updatePassword(String password) async {
+    if (password.length < 8) {
+      throw const AuthException('Le mot de passe doit contenir au moins 8 caractères.');
+    }
+    await _db.auth.updateUser(UserAttributes(password: password));
   }
 
   Future<Map<String, dynamic>?> loadMySchoolContext() async {
