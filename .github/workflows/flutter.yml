@@ -8,6 +8,8 @@ on:
     paths:
       - 'cecilia_school_manager_consolide_pret_a_revue.zip'
       - 'cecilia_school_manager_consolide_pret_a_revue_corrige.zip'
+      - 'lib/**'
+      - 'pubspec.yaml'
       - '.github/workflows/flutter.yml'
   pull_request:
     branches: [main]
@@ -29,9 +31,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract consolidated project archive
+      - name: Prepare Flutter project
         run: |
-          if [ -f cecilia_school_manager_consolide_pret_a_revue_corrige.zip ]; then
+          if [ -f pubspec.yaml ]; then
+            echo "Using Flutter project files at repository root."
+          elif [ -f cecilia_school_manager_consolide_pret_a_revue_corrige.zip ] || [ -f cecilia_school_manager_consolide_pret_a_revue.zip ]; then
+            if [ -f cecilia_school_manager_consolide_pret_a_revue_corrige.zip ]; then
             ARCHIVE=cecilia_school_manager_consolide_pret_a_revue_corrige.zip
           else
             ARCHIVE=cecilia_school_manager_consolide_pret_a_revue.zip
@@ -45,8 +50,12 @@ jobs:
           test -n "$PROJECT_DIR"
           cp -a "$PROJECT_DIR"/. .
           test -f pubspec.yaml
-          echo "Project extracted from: $PROJECT_DIR"
-          echo "Archive used: $ARCHIVE"
+            echo "Project extracted from: $PROJECT_DIR"
+            echo "Archive used: $ARCHIVE"
+          else
+            echo "No pubspec.yaml or supported project archive found."
+            exit 1
+          fi
           # Apply syntax fixes to the two screens before analysis.
           python3 - <<'PY'
           from pathlib import Path
