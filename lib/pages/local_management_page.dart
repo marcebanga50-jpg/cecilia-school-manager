@@ -120,8 +120,8 @@ class _LocalManagementPageState extends State<LocalManagementPage> {
             itemCount: visible.length,
             itemBuilder: (context, index) {
               final r = visible[index];
-              final title = widget.table == 'classes' ? (r['class_name'] ?? 'Classe').toString() : '\${r['first_name'] ?? ''} \${r['last_name'] ?? ''}'.trim();
-              final subtitle = widget.table == 'classes' ? '\${r['level'] ?? ''} • \${r['academic_year'] ?? ''}' : '\${r['matricule'] ?? r['position'] ?? r['specialty'] ?? r['phone'] ?? ''}';
+              final title = widget.table == 'classes' ? (r['class_name'] ?? 'Classe').toString() : '${r['first_name'] ?? ''} ${r['last_name'] ?? ''}'.trim();
+              final subtitle = widget.table == 'classes' ? '${r['level'] ?? ''} • ${r['academic_year'] ?? ''}' : '${r['matricule'] ?? r['position'] ?? r['specialty'] ?? r['phone'] ?? ''}';
               return Card(child: ListTile(
                 leading: CircleAvatar(child: Text(title.isEmpty ? '?' : title[0].toUpperCase())),
                 title: Text(title.isEmpty ? 'Sans nom' : title),
