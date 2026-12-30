@@ -22,18 +22,27 @@ class _CurriculumCatalogPageState extends State<CurriculumCatalogPage> {
   }
 
   Future<List<Map<String, dynamic>>> _load() async {
-    final rows = await Supabase.instance.client
-        .from('curriculum_programs')
-        .select('id, subsystem, education_order, level_name, class_name, '
-            'stream_name, specialty_name, subject_name, language_code, '
-            'authority_name, source_title, verification_status')
-        .order('education_order')
-        .order('subsystem')
-        .order('class_name')
-        .order('stream_name')
-        .order('subject_name')
-        .limit(5000);
-    return List<Map<String, dynamic>>.from(rows);
+    final all = <Map<String, dynamic>>[];
+    var start = 0;
+    const pageSize = 1000;
+    while (true) {
+      final rows = await Supabase.instance.client
+          .from('curriculum_programs')
+          .select('id, subsystem, education_order, level_name, class_name, '
+              'stream_name, specialty_name, subject_name, language_code, '
+              'authority_name, source_title, verification_status')
+          .order('education_order')
+          .order('subsystem')
+          .order('class_name')
+          .order('stream_name')
+          .order('subject_name')
+          .range(start, start + pageSize - 1);
+      final page = List<Map<String, dynamic>>.from(rows);
+      all.addAll(page);
+      if (page.length < pageSize) break;
+      start += pageSize;
+    }
+    return all;
   }
 
   String _labelOrder(String value) {
