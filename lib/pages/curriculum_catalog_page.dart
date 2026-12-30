@@ -9,6 +9,10 @@ class CurriculumCatalogPage extends StatefulWidget {
 }
 
 class _CurriculumCatalogPageState extends State<CurriculumCatalogPage> {
+  final SupabaseClient _catalogClient = SupabaseClient(
+    'https://rkvqehpztpdkbggydpjn.supabase.co',
+    'sb_publishable_XBdnppn8Oowye30kEFNpjA_t_Spe629',
+  );
   late Future<List<Map<String, dynamic>>> _future;
   String _subsystem = 'Tous';
   String _order = 'Tous';
@@ -26,7 +30,7 @@ class _CurriculumCatalogPageState extends State<CurriculumCatalogPage> {
     var start = 0;
     const pageSize = 1000;
     while (true) {
-      final rows = await Supabase.instance.client
+      final rows = await _catalogClient
           .from('curriculum_programs')
           .select('id, subsystem, education_order, level_name, class_name, '
               'stream_name, specialty_name, subject_name, language_code, '
