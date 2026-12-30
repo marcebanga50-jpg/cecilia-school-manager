@@ -187,7 +187,7 @@ class _CurriculumCatalogPageState extends State<CurriculumCatalogPage> {
                       children: [
                         Expanded(
                           child: DropdownButtonFormField<String>(
-                            value: _subsystem,
+                            initialValue: _subsystem,
                             isExpanded: true,
                             decoration: const InputDecoration(
                               labelText: 'Sous-système',
@@ -214,7 +214,7 @@ class _CurriculumCatalogPageState extends State<CurriculumCatalogPage> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: DropdownButtonFormField<String>(
-                            value: _order,
+                            initialValue: _order,
                             isExpanded: true,
                             decoration: const InputDecoration(
                               labelText: 'Enseignement',
@@ -242,7 +242,7 @@ class _CurriculumCatalogPageState extends State<CurriculumCatalogPage> {
                     ),
                     const SizedBox(height: 10),
                     DropdownButtonFormField<String>(
-                      value: _className,
+                      initialValue: _className,
                       isExpanded: true,
                       decoration: const InputDecoration(
                         labelText: 'Classe / niveau',
