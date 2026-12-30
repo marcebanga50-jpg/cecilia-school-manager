@@ -3,14 +3,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'services/auth_service.dart';
+import 'pages/curriculum_catalog_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   await Supabase.initialize(
-    url: 'https://rhxzbsydsxmbzsoshirh.supabase.co',
+    url: 'https://rkvqehpztpdkbggydpjn.supabase.co',
     publishableKey:
-        'sb_publishable_w-wLEIZYCUudVqKN-pMI1Q_cmjS4Tdv',
+        'sb_publishable_XBdnppn8Oowye30kEFNpjA_t_Spe629',
   );
 
   runApp(const CeciliaSchoolManager());
@@ -729,6 +730,27 @@ class SchoolHomePage extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 15),
+          Card(
+            child: ListTile(
+              leading: const Icon(
+                Icons.menu_book_rounded,
+                color: Color(0xFF145A3A),
+              ),
+              title: const Text('Catalogue scolaire du Cameroun'),
+              subtitle: const Text(
+                'Maternelle, primaire, secondaire général et technique',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const CurriculumCatalogPage(),
+                  ),
+                );
+              },
+            ),
+          ),
           const Card(
             child: ListTile(
               leading: Icon(Icons.people_alt),
