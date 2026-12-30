@@ -9,9 +9,9 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   await Supabase.initialize(
-    url: 'https://rkvqehpztpdkbggydpjn.supabase.co',
+    url: 'https://rhxzbsydsxmbzsoshirh.supabase.co',
     publishableKey:
-        'sb_publishable_XBdnppn8Oowye30kEFNpjA_t_Spe629',
+        'sb_publishable_w-wLEIZYCUudVqKN-pMI1Q_cmjS4Tdv',
   );
 
   runApp(const CeciliaSchoolManager());
